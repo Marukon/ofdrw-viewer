@@ -6,6 +6,8 @@
 
 按照 GB/T 33190-2016《电子文件存储与交换格式 版式文档》标准实现的跨平台 OFD 可视化工具链，包含跨平台 OFD页面渲染引擎、密码能力包、图片转换工具和 Web 阅读器。覆盖页面渲染、CLI工具和可视化阅读器、文档解密、文档验证，帮助开发者快速构建可视化的 OFD 应用。
 
+> **🦀 Rust Windows 原生版（当前分支 `feat/rust-windows-native`）**：本分支参考原仓库 TypeScript 代码，使用纯 Rust 重写为原生 Windows 桌面阅读器（`ofdrw-viewer.exe`）与命令行工具（`ofdrw-cli.exe`），零 Node.js / WebView2 依赖。完整说明、本地构建、CLI 用法与 GitHub Actions Windows 自动编译发布见 **[WINDOWS_RUST.md](WINDOWS_RUST.md)**。
+
 [![OFDRW-Viewer 系统体系架构](docs/img/system-architecture.png)](docs/img/system-architecture.svg)
 
 > OFDRW-Viewer 作为OFDRW系列项目为开发者补齐 OFD 生态链路的最后一环
