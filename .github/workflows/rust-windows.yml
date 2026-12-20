@@ -5,13 +5,6 @@ on:
     branches:
       - main
       - feat/rust-windows-native
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/**"
-      - "WINDOWS_RUST.md"
-      - "README.md"
-      - ".github/workflows/rust-windows.yml"
     tags:
       - "rust-v*"
   pull_request:
