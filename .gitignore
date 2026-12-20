@@ -63,3 +63,6 @@ __pycache__/
 /.worktrees/
 .diag_pw_cache
 .playwright
+
+# Rust build artifacts
+/target/

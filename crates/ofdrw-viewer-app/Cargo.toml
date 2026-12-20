@@ -1,0 +1,17 @@
+[package]
+name = "ofdrw-viewer-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Windows native desktop OFD viewer written in Rust (eframe/egui)"
+
+[[bin]]
+name = "ofdrw-viewer"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+ofdrw-engine = { path = "../ofdrw-engine" }
+rfd.workspace = true

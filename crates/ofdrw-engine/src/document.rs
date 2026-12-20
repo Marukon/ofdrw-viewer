@@ -1,0 +1,266 @@
+//! High-level `OfdDocument` API mirroring the original TypeScript `OFDDocument`.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use ofdrw_crypto::{detect_encryption, verify_signature_xml, EncryptionInfo, SignatureReport};
+
+use crate::container::ZipContainer;
+use crate::error::{OfdError, OfdWarning, Result};
+use crate::font::FontManager;
+use crate::model::*;
+use crate::parser::{parse_ofd_package, ParsedDocument};
+use crate::path::{dirname_of, resolve_package_path};
+use crate::render::{pixmap_to_straight_rgba, RenderContext};
+
+/// Rendered RGBA8 image buffer.
+#[derive(Debug, Clone)]
+pub struct RenderedPage {
+    pub width: u32,
+    pub height: u32,
+    /// Straight (non-premultiplied) RGBA8 pixel data.
+    pub rgba: Vec<u8>,
+}
+
+impl RenderedPage {
+    pub fn encode_png(&self) -> Result<Vec<u8>> {
+        let img = image::RgbaImage::from_raw(self.width, self.height, self.rgba.clone())
+            .ok_or_else(|| OfdError::Image("Invalid RGBA buffer size".to_string()))?;
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut cursor, image::ImageFormat::Png)
+            .map_err(|e| OfdError::Image(e.to_string()))?;
+        Ok(cursor.into_inner())
+    }
+}
+
+pub struct OfdDocument {
+    container: ZipContainer,
+    parsed: ParsedDocument,
+    fonts: FontManager,
+    pub encryption: EncryptionInfo,
+    pub signatures: Vec<SignatureReport>,
+    pub file_name: String,
+}
+
+impl OfdDocument {
+    pub fn open_file(path: impl AsRef<Path>) -> Result<Self> {
+        let p = path.as_ref();
+        let file_name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "document.ofd".to_string());
+        let container = ZipContainer::from_file(p)?;
+        Self::from_container(container, file_name)
+    }
+
+    pub fn open_bytes(bytes: Vec<u8>, file_name: impl Into<String>) -> Result<Self> {
+        let container = ZipContainer::from_bytes(bytes)?;
+        Self::from_container(container, file_name.into())
+    }
+
+    fn from_container(container: ZipContainer, file_name: String) -> Result<Self> {
+        let encryption = detect_encryption(container.entries().iter().map(|s| s.as_str()));
+        if encryption.is_encrypted {
+            return Err(OfdError::Encrypted);
+        }
+
+        let parsed = parse_ofd_package(&container)?;
+        let fonts = FontManager::new(&container, &parsed.resources);
+
+        // Parse and verify all signature entries
+        let mut signatures = Vec::new();
+        for sref in &parsed.signatures {
+            let Some(sig_xml_bytes) = container.read_bytes_opt(&sref.base_loc) else {
+                continue;
+            };
+            let sig_dir = dirname_of(&sref.base_loc);
+
+            // Try to locate SignedValue.dat
+            let sv_bytes = {
+                let mut found = None;
+                let sv_guess = resolve_package_path(&sig_dir, "SignedValue.dat").ok();
+                if let Some(p) = sv_guess {
+                    found = container.read_bytes_opt(&p);
+                }
+                found
+            };
+
+            if let Ok(mut report) = verify_signature_xml(
+                &sref.id,
+                &sref.sig_type,
+                &sref.base_loc,
+                &sig_xml_bytes,
+                sv_bytes.as_deref(),
+                |file_ref| {
+                    let resolved = resolve_package_path(&sig_dir, file_ref).ok()?;
+                    container.read_bytes_opt(&resolved)
+                },
+            ) {
+                // If XML points to a custom SignedValue path, load seal image from it
+                if report.seal_image.is_none() {
+                    if let Some(ref sv_loc) = report.signed_value_loc {
+                        if let Ok(resolved) = resolve_package_path(&sig_dir, sv_loc) {
+                            if let Some(bytes) = container.read_bytes_opt(&resolved) {
+                                report.seal_image = ofdrw_crypto::extract_embedded_image(&bytes)
+                                    .map(|(ext, d)| (ext.to_string(), d));
+                            }
+                        }
+                    }
+                }
+                signatures.push(report);
+            }
+        }
+
+        Ok(Self {
+            container,
+            parsed,
+            fonts,
+            encryption,
+            signatures,
+            file_name,
+        })
+    }
+
+    pub fn doc_info(&self) -> &DocInfo {
+        &self.parsed.doc_info
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.parsed.pages.len()
+    }
+
+    pub fn page_size_mm(&self, page_index: usize) -> Result<(f64, f64)> {
+        let page = self
+            .parsed
+            .pages
+            .get(page_index)
+            .ok_or(OfdError::PageOutOfRange(page_index, self.parsed.pages.len()))?;
+        Ok((page.area.w, page.area.h))
+    }
+
+    pub fn outlines(&self) -> &[OutlineItem] {
+        &self.parsed.outlines
+    }
+
+    pub fn bookmarks(&self) -> &[BookmarkItem] {
+        &self.parsed.bookmarks
+    }
+
+    pub fn attachments(&self) -> &[AttachmentItem] {
+        &self.parsed.attachments
+    }
+
+    pub fn warnings(&self) -> &[OfdWarning] {
+        &self.parsed.warnings
+    }
+
+    pub fn read_attachment(&self, item: &AttachmentItem) -> Result<Vec<u8>> {
+        self.container.read_bytes(&item.file_loc)
+    }
+
+    pub fn render_page(&self, page_index: usize, dpi: f32, visibility: LayerVisibility) -> Result<RenderedPage> {
+        let page = self
+            .parsed
+            .pages
+            .get(page_index)
+            .ok_or(OfdError::PageOutOfRange(page_index, self.parsed.pages.len()))?;
+        let mut ctx = RenderContext {
+            container: &self.container,
+            resources: &self.parsed.resources,
+            templates: &self.parsed.templates,
+            fonts: &self.fonts,
+            signatures: &self.signatures,
+            visibility,
+            image_cache: HashMap::new(),
+        };
+        let pixmap = ctx
+            .render_page(page, dpi)
+            .ok_or_else(|| OfdError::Image("Failed to allocate render pixmap".to_string()))?;
+        Ok(RenderedPage {
+            width: pixmap.width(),
+            height: pixmap.height(),
+            rgba: pixmap_to_straight_rgba(&pixmap),
+        })
+    }
+
+    /// Extract text spans with approximate bounding boxes (in page mm) for a page.
+    pub fn extract_text_spans(&self, page_index: usize) -> Result<Vec<TextSpan>> {
+        let page = self
+            .parsed
+            .pages
+            .get(page_index)
+            .ok_or(OfdError::PageOutOfRange(page_index, self.parsed.pages.len()))?;
+        let mut spans = Vec::new();
+        for layer in &page.layers {
+            collect_text_spans(&layer.objects, page.area, &mut spans);
+        }
+        Ok(spans)
+    }
+
+    /// Extract full plain text of a page.
+    pub fn extract_page_text(&self, page_index: usize) -> Result<String> {
+        let spans = self.extract_text_spans(page_index)?;
+        Ok(spans
+            .into_iter()
+            .map(|s| s.text)
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+
+    /// Case-insensitive full-text search across all pages.
+    pub fn search_text(&self, query: &str) -> Vec<SearchHit> {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let mut hits = Vec::new();
+        for page_idx in 0..self.parsed.pages.len() {
+            if let Ok(spans) = self.extract_text_spans(page_idx) {
+                for span in spans {
+                    let hay = span.text.to_lowercase();
+                    if hay.contains(&needle) {
+                        hits.push(SearchHit {
+                            page_index: page_idx,
+                            matched_text: query.trim().to_string(),
+                            context: span.text,
+                            bounds: span.bounds,
+                        });
+                    }
+                }
+            }
+        }
+        hits
+    }
+}
+
+fn collect_text_spans(objects: &[PageObject], page_area: Box2D, out: &mut Vec<TextSpan>) {
+    for obj in objects {
+        match obj {
+            PageObject::Text(t) => {
+                if !t.common.visible {
+                    continue;
+                }
+                let text: String = t
+                    .text_codes
+                    .iter()
+                    .map(|tc| tc.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("");
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let b = t.common.boundary;
+                out.push(TextSpan {
+                    text: trimmed.to_string(),
+                    bounds: Box2D::new(b.x - page_area.x, b.y - page_area.y, b.w, b.h),
+                    font_size: t.size,
+                });
+            }
+            PageObject::PageBlock { objects: inner, .. } => {
+                collect_text_spans(inner, page_area, out);
+            }
+            _ => {}
+        }
+    }
+}

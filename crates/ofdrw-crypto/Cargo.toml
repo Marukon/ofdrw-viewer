@@ -1,0 +1,16 @@
+[package]
+name = "ofdrw-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "OFD encryption detection, ASN.1 DER parsing, signature digest verification (SM3/SHA-1/SHA-256), and SES seal extraction"
+
+[dependencies]
+base64.workspace = true
+quick-xml.workspace = true
+serde.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+sm3 = "0.4"
+thiserror.workspace = true

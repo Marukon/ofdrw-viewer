@@ -1,0 +1,17 @@
+[package]
+name = "ofdrw-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Pure Rust OFD (GB/T 33190-2016) parser, font engine, text extractor, and 2D renderer"
+
+[dependencies]
+image.workspace = true
+ofdrw-crypto = { path = "../ofdrw-crypto" }
+quick-xml.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tiny-skia.workspace = true
+ttf-parser.workspace = true
+zip.workspace = true

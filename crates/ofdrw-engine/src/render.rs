@@ -1,0 +1,797 @@
+//! Pure Rust 2D renderer using `tiny-skia`.
+//! Converts OFD mm coordinates to pixels using `scale = dpi / 25.4`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use image::RgbaImage;
+use ofdrw_crypto::SignatureReport;
+use tiny_skia::{
+    FillRule, FilterQuality, GradientStop as SkiaStop, LineCap, LineJoin, LinearGradient, Mask,
+    Path, PathBuilder, Pattern, Pixmap, PixmapPaint, Point, RadialGradient, Rect, Shader,
+    SpreadMode, Stroke, StrokeDash, Transform,
+};
+
+use crate::container::ZipContainer;
+use crate::font::FontManager;
+use crate::model::*;
+use crate::path_parse::parse_abbreviated_data;
+
+const MM_PER_INCH: f64 = 25.4;
+const SYNTHETIC_ITALIC_SKEW: f32 = 0.21255656; // tan(12 deg)
+const SYNTHETIC_BOLD_FACTOR: f32 = 0.02;
+
+pub struct RenderContext<'a> {
+    pub container: &'a ZipContainer,
+    pub resources: &'a ResourceStore,
+    pub templates: &'a HashMap<String, TemplatePage>,
+    pub fonts: &'a FontManager,
+    pub signatures: &'a [SignatureReport],
+    pub visibility: LayerVisibility,
+    pub image_cache: HashMap<String, Arc<RgbaImage>>,
+}
+
+impl<'a> RenderContext<'a> {
+    pub fn render_page(&mut self, page: &Page, dpi: f32) -> Option<Pixmap> {
+        let scale = (dpi as f64 / MM_PER_INCH) as f32;
+        let width_px = (page.area.w as f32 * scale).ceil().max(1.0) as u32;
+        let height_px = (page.area.h as f32 * scale).ceil().max(1.0) as u32;
+        let width_px = width_px.min(12_000);
+        let height_px = height_px.min(12_000);
+
+        let mut pixmap = Pixmap::new(width_px, height_px)?;
+        pixmap.fill(tiny_skia::Color::WHITE);
+
+        let base_transform = Transform::from_scale(scale, scale)
+            .pre_translate(-(page.area.x as f32), -(page.area.y as f32));
+
+        // 1. Background templates
+        if self.visibility.show_templates {
+            for tref in &page.templates {
+                if tref.z_order == LayerKind::Background {
+                    if let Some(tp) = self.templates.get(&tref.template_id) {
+                        for layer in &tp.layers {
+                            self.render_layer(&mut pixmap, layer, base_transform, None);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Page Background layers
+        if self.visibility.show_background {
+            for layer in &page.layers {
+                if layer.kind == LayerKind::Background {
+                    self.render_layer(&mut pixmap, layer, base_transform, None);
+                }
+            }
+        }
+
+        // 3. Body templates
+        if self.visibility.show_templates {
+            for tref in &page.templates {
+                if tref.z_order == LayerKind::Body || tref.z_order == LayerKind::Custom {
+                    if let Some(tp) = self.templates.get(&tref.template_id) {
+                        for layer in &tp.layers {
+                            self.render_layer(&mut pixmap, layer, base_transform, None);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Page Body & Custom layers
+        if self.visibility.show_body {
+            for layer in &page.layers {
+                if layer.kind == LayerKind::Body || layer.kind == LayerKind::Custom {
+                    self.render_layer(&mut pixmap, layer, base_transform, None);
+                }
+            }
+        }
+
+        // 5. Foreground templates
+        if self.visibility.show_templates {
+            for tref in &page.templates {
+                if tref.z_order == LayerKind::Foreground {
+                    if let Some(tp) = self.templates.get(&tref.template_id) {
+                        for layer in &tp.layers {
+                            self.render_layer(&mut pixmap, layer, base_transform, None);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Page Foreground layers
+        if self.visibility.show_foreground {
+            for layer in &page.layers {
+                if layer.kind == LayerKind::Foreground {
+                    self.render_layer(&mut pixmap, layer, base_transform, None);
+                }
+            }
+        }
+
+        // 7. Annotations
+        if self.visibility.show_annotations {
+            for layer in &page.annotations {
+                self.render_layer(&mut pixmap, layer, base_transform, None);
+            }
+        }
+
+        // 8. Electronic Stamp Annotations (from verified/parsed Signature.xml + SES image)
+        if self.visibility.show_stamps {
+            self.render_stamp_overlays(&mut pixmap, page, base_transform);
+        }
+
+        Some(pixmap)
+    }
+
+    fn render_stamp_overlays(&self, pixmap: &mut Pixmap, page: &Page, base_transform: Transform) {
+        for sig in self.signatures {
+            let Some((_, ref img_bytes)) = sig.seal_image else { continue; };
+            let Ok(decoded) = image::load_from_memory(img_bytes) else { continue; };
+            let rgba = decoded.to_rgba8();
+            let (iw, ih) = (rgba.width(), rgba.height());
+            if iw == 0 || ih == 0 {
+                continue;
+            }
+            let Some(mut src_pixmap) = Pixmap::new(iw, ih) else { continue; };
+            premultiply_rgba_into(&rgba, src_pixmap.data_mut());
+
+            for sa in &sig.stamp_annots {
+                if sa.page_ref != page.id {
+                    continue;
+                }
+                let Some([bx, by, bw, bh]) = sa.boundary else { continue; };
+                if bw <= 0.0 || bh <= 0.0 {
+                    continue;
+                }
+                let t = base_transform
+                    .pre_translate(bx as f32, by as f32)
+                    .pre_scale((bw / iw as f64) as f32, (bh / ih as f64) as f32);
+                let paint = PixmapPaint {
+                    opacity: 1.0,
+                    blend_mode: tiny_skia::BlendMode::SourceOver,
+                    quality: FilterQuality::Bilinear,
+                };
+                pixmap.draw_pixmap(0, 0, src_pixmap.as_ref(), &paint, t, None);
+            }
+        }
+    }
+
+    fn render_layer(
+        &mut self,
+        pixmap: &mut Pixmap,
+        layer: &Layer,
+        base_transform: Transform,
+        mask: Option<&Mask>,
+    ) {
+        let base_style = self.resources.resolve_draw_param(layer.draw_param.as_deref());
+        for obj in &layer.objects {
+            self.render_object(pixmap, obj, base_transform, &base_style, mask);
+        }
+    }
+
+    fn render_object(
+        &mut self,
+        pixmap: &mut Pixmap,
+        obj: &PageObject,
+        parent_transform: Transform,
+        parent_style: &ResolvedDrawStyle,
+        parent_mask: Option<&Mask>,
+    ) {
+        match obj {
+            PageObject::PageBlock { objects, .. } => {
+                for child in objects {
+                    self.render_object(pixmap, child, parent_transform, parent_style, parent_mask);
+                }
+            }
+            PageObject::Path(p) => {
+                if !p.common.visible {
+                    return;
+                }
+                let style = self.merge_style(parent_style, &p.common);
+                let obj_base = parent_transform.pre_translate(
+                    p.common.boundary.x as f32,
+                    p.common.boundary.y as f32,
+                );
+                let local_mask = build_clip_mask(pixmap.width(), pixmap.height(), obj_base, &p.common);
+                let eff_mask = local_mask.as_ref().or(parent_mask);
+
+                let obj_transform = match p.common.ctm {
+                    Some(ctm) => obj_base.pre_concat(ctm.to_ts()),
+                    None => obj_base,
+                };
+
+                if let Some(path) = parse_abbreviated_data(&p.abbreviated_data) {
+                    if p.fill {
+                        let paint_spec = p.fill_color.as_ref().unwrap_or(&style.fill_color);
+                        let fill_rule = if p.rule.eq_ignore_ascii_case("Even-Odd")
+                            || p.rule.eq_ignore_ascii_case("EvenOdd")
+                        {
+                            FillRule::EvenOdd
+                        } else {
+                            FillRule::Winding
+                        };
+                        let mut sk_paint = tiny_skia::Paint {
+                            anti_alias: true,
+                            ..Default::default()
+                        };
+                        apply_paint(&mut sk_paint, paint_spec, style.alpha, &p.common.boundary);
+                        pixmap.fill_path(&path, &sk_paint, fill_rule, obj_transform, eff_mask);
+                    }
+                    if p.stroke {
+                        let paint_spec = p.stroke_color.as_ref().unwrap_or(&style.stroke_color);
+                        let mut sk_paint = tiny_skia::Paint {
+                            anti_alias: true,
+                            ..Default::default()
+                        };
+                        apply_paint(&mut sk_paint, paint_spec, style.alpha, &p.common.boundary);
+                        let stroke = build_stroke(&style);
+                        pixmap.stroke_path(&path, &sk_paint, &stroke, obj_transform, eff_mask);
+                    }
+                }
+            }
+            PageObject::Text(t) => {
+                if !t.common.visible {
+                    return;
+                }
+                let style = self.merge_style(parent_style, &t.common);
+                let obj_base = parent_transform.pre_translate(
+                    t.common.boundary.x as f32,
+                    t.common.boundary.y as f32,
+                );
+                let local_mask = build_clip_mask(pixmap.width(), pixmap.height(), obj_base, &t.common);
+                let eff_mask = local_mask.as_ref().or(parent_mask);
+
+                let obj_transform = match t.common.ctm {
+                    Some(ctm) => obj_base.pre_concat(ctm.to_ts()),
+                    None => obj_base,
+                };
+                self.render_text_object(pixmap, t, &style, obj_transform, eff_mask);
+            }
+            PageObject::Image(img) => {
+                if !img.common.visible {
+                    return;
+                }
+                let obj_base = parent_transform.pre_translate(
+                    img.common.boundary.x as f32,
+                    img.common.boundary.y as f32,
+                );
+                let local_mask = build_clip_mask(pixmap.width(), pixmap.height(), obj_base, &img.common);
+                let eff_mask = local_mask.as_ref().or(parent_mask);
+                self.render_image_object(pixmap, img, obj_base, eff_mask);
+            }
+        }
+    }
+
+    fn merge_style(&self, parent: &ResolvedDrawStyle, common: &GraphicCommon) -> ResolvedDrawStyle {
+        let mut s = if common.draw_param.is_some() {
+            self.resources.resolve_draw_param(common.draw_param.as_deref())
+        } else {
+            parent.clone()
+        };
+        if let Some(lw) = common.line_width {
+            s.line_width = lw;
+        }
+        if let Some(ref c) = common.cap {
+            s.line_cap = c.clone();
+        }
+        if let Some(ref j) = common.join {
+            s.line_join = j.clone();
+        }
+        if let Some(ml) = common.miter_limit {
+            s.miter_limit = ml;
+        }
+        if let Some(doff) = common.dash_offset {
+            s.dash_offset = doff;
+        }
+        if let Some(ref pat) = common.dash_pattern {
+            s.dash_pattern = pat.clone();
+        }
+        s.alpha = parent.alpha * common.alpha;
+        s
+    }
+
+    fn render_text_object(
+        &self,
+        pixmap: &mut Pixmap,
+        t: &TextObject,
+        style: &ResolvedDrawStyle,
+        obj_transform: Transform,
+        mask: Option<&Mask>,
+    ) {
+        let font_size = t.size as f32;
+        if font_size <= 0.0 {
+            return;
+        }
+        let h_scale = t.h_scale as f32;
+        let is_bold = t.weight >= 600;
+        let is_italic = t.italic;
+
+        let (dir_x, dir_y): (f32, f32) = match t.read_direction {
+            90 => (0.0, 1.0),
+            180 => (-1.0, 0.0),
+            270 => (0.0, -1.0),
+            _ => (1.0, 0.0),
+        };
+
+        let mut fill_paint = tiny_skia::Paint {
+            anti_alias: true,
+            ..Default::default()
+        };
+        apply_paint(
+            &mut fill_paint,
+            t.fill_color.as_ref().unwrap_or(&style.fill_color),
+            style.alpha,
+            &t.common.boundary,
+        );
+
+        let mut stroke_paint = tiny_skia::Paint {
+            anti_alias: true,
+            ..Default::default()
+        };
+        apply_paint(
+            &mut stroke_paint,
+            t.stroke_color.as_ref().unwrap_or(&style.stroke_color),
+            style.alpha,
+            &t.common.boundary,
+        );
+
+        // Track codepoint offset across TextCodes for CGTransform lookup
+        let mut global_cp = 0usize;
+
+        for tc in &t.text_codes {
+            let mut pen_x = tc.x as f32;
+            let mut pen_y = tc.y as f32;
+            let chars: Vec<char> = tc.text.chars().collect();
+            let mut local_i = 0usize;
+
+            while local_i < chars.len() {
+                let cp_pos = global_cp + local_i;
+                // Check if a CGTransform applies to this code position
+                let cg_opt = t
+                    .cg_transforms
+                    .iter()
+                    .find(|cg| cg.code_position == cp_pos && !cg.glyphs.is_empty());
+
+                if let Some(cg) = cg_opt {
+                    let code_count = cg.code_count.max(1);
+                    let mut run_x = pen_x;
+                    let mut run_y = pen_y;
+                    let mut drawn_any = false;
+                    for &gid_num in &cg.glyphs {
+                        if let Some((fd, gid)) = self.fonts.resolve_explicit_gid(&t.font_id, gid_num) {
+                            let upem = fd.units_per_em();
+                            let s = font_size / upem;
+                            if let Some(outline) = fd.glyph_outline(gid) {
+                                let glyph_t = build_glyph_transform(
+                                    obj_transform,
+                                    run_x,
+                                    run_y,
+                                    s * h_scale,
+                                    -s,
+                                    is_italic,
+                                    t.char_direction,
+                                );
+                                draw_glyph_path(
+                                    pixmap,
+                                    &outline,
+                                    glyph_t,
+                                    t.fill,
+                                    t.stroke,
+                                    is_bold,
+                                    font_size,
+                                    style,
+                                    &fill_paint,
+                                    &stroke_paint,
+                                    mask,
+                                );
+                                drawn_any = true;
+                            }
+                            let adv = fd.glyph_advance(gid) * s * h_scale;
+                            run_x += adv * dir_x;
+                            run_y += adv * dir_y;
+                        }
+                    }
+
+                    // Fallback to Unicode chars if explicit GIDs couldn't resolve (non-embedded font)
+                    if !drawn_any {
+                        let end = (local_i + code_count).min(chars.len());
+                        let mut fx = pen_x;
+                        let mut fy = pen_y;
+                        for (k, &ch) in chars[local_i..end].iter().enumerate() {
+                            if let Some((fd, gid)) = self.fonts.resolve_char(&t.font_id, ch) {
+                                let upem = fd.units_per_em();
+                                let s = font_size / upem;
+                                if let Some(outline) = fd.glyph_outline(gid) {
+                                    let glyph_t = build_glyph_transform(
+                                        obj_transform,
+                                        fx,
+                                        fy,
+                                        s * h_scale,
+                                        -s,
+                                        is_italic,
+                                        t.char_direction,
+                                    );
+                                    draw_glyph_path(
+                                        pixmap,
+                                        &outline,
+                                        glyph_t,
+                                        t.fill,
+                                        t.stroke,
+                                        is_bold,
+                                        font_size,
+                                        style,
+                                        &fill_paint,
+                                        &stroke_paint,
+                                        mask,
+                                    );
+                                }
+                                let dx = tc.delta_x.get(local_i + k).copied().unwrap_or(0.0) as f32;
+                                let dy = tc.delta_y.get(local_i + k).copied().unwrap_or(0.0) as f32;
+                                if local_i + k < tc.delta_x.len() || local_i + k < tc.delta_y.len() {
+                                    fx += dx;
+                                    fy += dy;
+                                } else {
+                                    let adv = fd.glyph_advance(gid) * s * h_scale;
+                                    fx += adv * dir_x;
+                                    fy += adv * dir_y;
+                                }
+                            }
+                        }
+                    }
+
+                    // Advance pen using deltas across the consumed character slice
+                    let end = (local_i + code_count).min(chars.len());
+                    for k in local_i..end {
+                        if let Some(&dx) = tc.delta_x.get(k) {
+                            pen_x += dx as f32;
+                        } else if k + 1 < chars.len() {
+                            pen_x += (font_size * h_scale) * dir_x;
+                        }
+                        if let Some(&dy) = tc.delta_y.get(k) {
+                            pen_y += dy as f32;
+                        }
+                    }
+                    local_i += code_count;
+                    continue;
+                }
+
+                // Normal Unicode glyph path
+                let ch = chars[local_i];
+                let mut default_adv = font_size * 0.5 * h_scale;
+                if let Some((fd, gid)) = self.fonts.resolve_char(&t.font_id, ch) {
+                    let upem = fd.units_per_em();
+                    let s = font_size / upem;
+                    default_adv = fd.glyph_advance(gid) * s * h_scale;
+                    if let Some(outline) = fd.glyph_outline(gid) {
+                        let glyph_t = build_glyph_transform(
+                            obj_transform,
+                            pen_x,
+                            pen_y,
+                            s * h_scale,
+                            -s,
+                            is_italic,
+                            t.char_direction,
+                        );
+                        draw_glyph_path(
+                            pixmap,
+                            &outline,
+                            glyph_t,
+                            t.fill,
+                            t.stroke,
+                            is_bold,
+                            font_size,
+                            style,
+                            &fill_paint,
+                            &stroke_paint,
+                            mask,
+                        );
+                    }
+                }
+
+                // Advance pen by DeltaX/DeltaY or font advance
+                let has_dx = local_i < tc.delta_x.len();
+                let has_dy = local_i < tc.delta_y.len();
+                if has_dx {
+                    pen_x += tc.delta_x[local_i] as f32;
+                } else {
+                    pen_x += default_adv * dir_x;
+                }
+                if has_dy {
+                    pen_y += tc.delta_y[local_i] as f32;
+                } else if !has_dx {
+                    pen_y += default_adv * dir_y;
+                }
+
+                local_i += 1;
+            }
+            global_cp += chars.len();
+        }
+    }
+
+    fn render_image_object(
+        &mut self,
+        pixmap: &mut Pixmap,
+        img: &ImageObject,
+        obj_base: Transform,
+        mask: Option<&Mask>,
+    ) {
+        let Some(media_def) = self.resources.media.get(&img.resource_id) else {
+            return;
+        };
+        let path_key = media_def.media_file.clone();
+        let rgba_arc = if let Some(cached) = self.image_cache.get(&path_key) {
+            cached.clone()
+        } else {
+            let Some(bytes) = self.container.read_bytes_opt(&path_key) else {
+                return;
+            };
+            let Ok(decoded) = image::load_from_memory(&bytes) else {
+                return;
+            };
+            let arc = Arc::new(decoded.to_rgba8());
+            self.image_cache.insert(path_key, arc.clone());
+            arc
+        };
+
+        let (iw, ih) = (rgba_arc.width(), rgba_arc.height());
+        if iw == 0 || ih == 0 {
+            return;
+        }
+        let Some(mut src_pixmap) = Pixmap::new(iw, ih) else { return; };
+        premultiply_rgba_into(&rgba_arc, src_pixmap.data_mut());
+
+        // Unit-square image space mapped through CTM (or Boundary if CTM missing).
+        let img_transform = match img.common.ctm {
+            Some(ctm) => obj_base
+                .pre_concat(ctm.to_ts())
+                .pre_scale(1.0 / iw as f32, 1.0 / ih as f32),
+            None => obj_base.pre_scale(
+                (img.common.boundary.w / iw as f64) as f32,
+                (img.common.boundary.h / ih as f64) as f32,
+            ),
+        };
+
+        let paint = PixmapPaint {
+            opacity: img.common.alpha,
+            blend_mode: tiny_skia::BlendMode::SourceOver,
+            quality: FilterQuality::Bilinear,
+        };
+        pixmap.draw_pixmap(0, 0, src_pixmap.as_ref(), &paint, img_transform, mask);
+
+        // Optional image border
+        if let Some(ref border) = img.border {
+            if border.line_width > 0.0 && img.common.boundary.w > 0.0 && img.common.boundary.h > 0.0 {
+                if let Some(rect) = Rect::from_xywh(
+                    0.0,
+                    0.0,
+                    img.common.boundary.w as f32,
+                    img.common.boundary.h as f32,
+                ) {
+                    let path = PathBuilder::from_rect(rect);
+                    let mut sk_paint = tiny_skia::Paint {
+                        anti_alias: true,
+                        ..Default::default()
+                    };
+                    sk_paint.set_color(border.color.to_skia(img.common.alpha));
+                    let stroke = Stroke {
+                        width: border.line_width as f32,
+                        ..Default::default()
+                    };
+                    pixmap.stroke_path(&path, &sk_paint, &stroke, obj_base, mask);
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_glyph_transform(
+    obj_transform: Transform,
+    pen_x: f32,
+    pen_y: f32,
+    sx: f32,
+    sy: f32,
+    italic: bool,
+    char_dir: i32,
+) -> Transform {
+    let mut t = obj_transform.pre_translate(pen_x, pen_y);
+    if char_dir != 0 {
+        t = t.pre_rotate(char_dir as f32);
+    }
+    if italic {
+        // Skew X forward as Y goes up
+        t = t.pre_concat(Transform::from_row(1.0, 0.0, -SYNTHETIC_ITALIC_SKEW, 1.0, 0.0, 0.0));
+    }
+    t.pre_scale(sx, sy)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_glyph_path(
+    pixmap: &mut Pixmap,
+    outline: &Path,
+    glyph_transform: Transform,
+    fill: bool,
+    stroke: bool,
+    synthetic_bold: bool,
+    font_size: f32,
+    style: &ResolvedDrawStyle,
+    fill_paint: &tiny_skia::Paint<'_>,
+    stroke_paint: &tiny_skia::Paint<'_>,
+    mask: Option<&Mask>,
+) {
+    if fill {
+        pixmap.fill_path(outline, fill_paint, FillRule::Winding, glyph_transform, mask);
+        if synthetic_bold {
+            let bold_w = (font_size * SYNTHETIC_BOLD_FACTOR) / glyph_transform.sy.abs().max(1e-5);
+            let st = Stroke {
+                width: bold_w.min(font_size * 0.2),
+                line_join: LineJoin::Round,
+                line_cap: LineCap::Round,
+                ..Default::default()
+            };
+            pixmap.stroke_path(outline, fill_paint, &st, glyph_transform, mask);
+        }
+    }
+    if stroke {
+        let mut st = build_stroke(style);
+        let scale = glyph_transform.sy.abs().max(1e-5);
+        st.width /= scale;
+        pixmap.stroke_path(outline, stroke_paint, &st, glyph_transform, mask);
+    }
+}
+
+fn build_clip_mask(width: u32, height: u32, obj_base: Transform, common: &GraphicCommon) -> Option<Mask> {
+    if common.clips.is_empty() {
+        return None;
+    }
+    let mut mask = Mask::new(width, height)?;
+    let mut applied = false;
+    for clip in &common.clips {
+        let Some(path) = parse_abbreviated_data(&clip.abbreviated_data) else { continue; };
+        let mut t = obj_base;
+        if let Some(b) = clip.boundary {
+            t = t.pre_translate(b.x as f32, b.y as f32);
+        }
+        if let Some(ctm) = clip.ctm {
+            t = t.pre_concat(ctm.to_ts());
+        }
+        if !applied {
+            mask.fill_path(&path, FillRule::Winding, true, t);
+            applied = true;
+        } else {
+            let mut next = Mask::new(width, height)?;
+            next.fill_path(&path, FillRule::Winding, true, t);
+            for (a, b) in mask.data_mut().iter_mut().zip(next.data().iter()) {
+                *a = ((*a as u16 * *b as u16) / 255) as u8;
+            }
+        }
+    }
+    if applied {
+        Some(mask)
+    } else {
+        None
+    }
+}
+
+fn apply_paint(paint: &mut tiny_skia::Paint<'_>, spec: &Paint, extra_alpha: f32, _boundary: &Box2D) {
+    match spec {
+        Paint::Color(rgba) => {
+            paint.set_color(rgba.to_skia(extra_alpha));
+        }
+        Paint::Axial(ax) => {
+            let stops: Vec<SkiaStop> = ax
+                .stops
+                .iter()
+                .map(|s| SkiaStop::new(s.position as f32, s.color.to_skia(extra_alpha)))
+                .collect();
+            let spread = match ax.extend {
+                1 | 2 => SpreadMode::Reflect,
+                3 => SpreadMode::Repeat,
+                _ => SpreadMode::Pad,
+            };
+            if let Some(shader) = LinearGradient::new(
+                Point::from_xy(ax.start.0 as f32, ax.start.1 as f32),
+                Point::from_xy(ax.end.0 as f32, ax.end.1 as f32),
+                stops,
+                spread,
+                Transform::identity(),
+            ) {
+                paint.shader = shader;
+            } else if let Some(first) = ax.stops.first() {
+                paint.set_color(first.color.to_skia(extra_alpha));
+            }
+        }
+        Paint::Radial(rad) => {
+            let stops: Vec<SkiaStop> = rad
+                .stops
+                .iter()
+                .map(|s| SkiaStop::new(s.position as f32, s.color.to_skia(extra_alpha)))
+                .collect();
+            let spread = match rad.extend {
+                1 | 2 => SpreadMode::Reflect,
+                3 => SpreadMode::Repeat,
+                _ => SpreadMode::Pad,
+            };
+            let r = rad.end_radius.max(0.01) as f32;
+            if let Some(shader) = RadialGradient::new(
+                Point::from_xy(rad.start_point.0 as f32, rad.start_point.1 as f32),
+                Point::from_xy(rad.end_point.0 as f32, rad.end_point.1 as f32),
+                r,
+                stops,
+                spread,
+                Transform::identity(),
+            ) {
+                paint.shader = shader;
+            } else if let Some(first) = rad.stops.first() {
+                paint.set_color(first.color.to_skia(extra_alpha));
+            }
+        }
+    }
+    let _ = Shader::SolidColor;
+    let _ = Pattern::new;
+}
+
+fn build_stroke(style: &ResolvedDrawStyle) -> Stroke {
+    let line_cap = match style.line_cap.as_str() {
+        "Round" => LineCap::Round,
+        "Square" => LineCap::Square,
+        _ => LineCap::Butt,
+    };
+    let line_join = match style.line_join.as_str() {
+        "Round" => LineJoin::Round,
+        "Bevel" => LineJoin::Bevel,
+        _ => LineJoin::Miter,
+    };
+    let dash = if !style.dash_pattern.is_empty() {
+        let pat: Vec<f32> = style
+            .dash_pattern
+            .iter()
+            .map(|&v| v.max(0.0) as f32)
+            .collect();
+        StrokeDash::new(pat, style.dash_offset as f32)
+    } else {
+        None
+    };
+
+    Stroke {
+        width: style.line_width.max(0.05) as f32,
+        miter_limit: style.miter_limit.max(1.0) as f32,
+        line_cap,
+        line_join,
+        dash,
+    }
+}
+
+/// Convert straight RGBA8 pixels to tiny-skia premultiplied RGBA8.
+fn premultiply_rgba_into(src: &RgbaImage, dst: &mut [u8]) {
+    for (sp, dp) in src.as_raw().chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+        let a = sp[3] as u16;
+        dp[0] = ((sp[0] as u16 * a + 127) / 255) as u8;
+        dp[1] = ((sp[1] as u16 * a + 127) / 255) as u8;
+        dp[2] = ((sp[2] as u16 * a + 127) / 255) as u8;
+        dp[3] = sp[3];
+    }
+}
+
+/// Convert a tiny-skia premultiplied `Pixmap` back to straight RGBA8 bytes (for `egui` / PNG).
+pub fn pixmap_to_straight_rgba(pixmap: &Pixmap) -> Vec<u8> {
+    let mut out = vec![0u8; pixmap.data().len()];
+    for (sp, dp) in pixmap.data().chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+        let a = sp[3];
+        if a == 0 {
+            dp.copy_from_slice(&[0, 0, 0, 0]);
+        } else if a == 255 {
+            dp.copy_from_slice(sp);
+        } else {
+            let af = a as u16;
+            dp[0] = ((sp[0] as u16 * 255) / af).min(255) as u8;
+            dp[1] = ((sp[1] as u16 * 255) / af).min(255) as u8;
+            dp[2] = ((sp[2] as u16 * 255) / af).min(255) as u8;
+            dp[3] = a;
+        }
+    }
+    out
+}
