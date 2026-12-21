@@ -46,6 +46,7 @@ pub struct StampAnnotInfo {
     pub id: String,
     pub page_ref: String,
     pub boundary: Option<[f64; 4]>,
+    pub clip: Option<[f64; 4]>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,6 +61,7 @@ pub struct SignatureReport {
     pub sign_date: String,
     pub check_method: String,
     pub signed_value_loc: Option<String>,
+    pub seal_loc: Option<String>,
     pub references: Vec<ReferenceCheck>,
     pub stamp_annots: Vec<StampAnnotInfo>,
     pub overall_valid: bool,
@@ -169,6 +171,7 @@ where
         sign_date: String::new(),
         check_method: String::new(),
         signed_value_loc: None,
+        seal_loc: None,
         references: Vec::new(),
         stamp_annots: Vec::new(),
         overall_valid: false,
@@ -212,12 +215,14 @@ where
                         id: String::new(),
                         page_ref: String::new(),
                         boundary: None,
+                        clip: None,
                     };
                     for attr in e.attributes().flatten() {
                         match local_name(attr.key.as_ref()).as_str() {
                             "ID" => sa.id = attr.unescape_value().unwrap_or_default().into_owned(),
                             "PageRef" => sa.page_ref = attr.unescape_value().unwrap_or_default().into_owned(),
                             "Boundary" => sa.boundary = parse_box(&attr.unescape_value().unwrap_or_default()),
+                            "Clip" => sa.clip = parse_box(&attr.unescape_value().unwrap_or_default()),
                             _ => {}
                         }
                     }
@@ -241,12 +246,14 @@ where
                         id: String::new(),
                         page_ref: String::new(),
                         boundary: None,
+                        clip: None,
                     };
                     for attr in e.attributes().flatten() {
                         match local_name(attr.key.as_ref()).as_str() {
                             "ID" => sa.id = attr.unescape_value().unwrap_or_default().into_owned(),
                             "PageRef" => sa.page_ref = attr.unescape_value().unwrap_or_default().into_owned(),
                             "Boundary" => sa.boundary = parse_box(&attr.unescape_value().unwrap_or_default()),
+                            "Clip" => sa.clip = parse_box(&attr.unescape_value().unwrap_or_default()),
                             _ => {}
                         }
                     }
@@ -263,6 +270,7 @@ where
                         "SignatureMethod" => report.sign_method = txt,
                         "SignatureDateTime" => report.sign_date = txt,
                         "SignedValue" => report.signed_value_loc = Some(txt),
+                        "BaseLoc" if stack.iter().any(|s| s == "Seal") => report.seal_loc = Some(txt),
                         "CheckValue" => cur_check_val = txt,
                         _ => {}
                     }

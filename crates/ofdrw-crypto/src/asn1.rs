@@ -158,6 +158,10 @@ fn sniff_image_format(bytes: &[u8]) -> Option<&'static str> {
         Some("gif")
     } else if bytes.len() > 2 && bytes[0] == b'B' && bytes[1] == b'M' {
         Some("bmp")
+    } else if bytes.len() > 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else if bytes.starts_with(b"II*\x00") || bytes.starts_with(b"MM\x00*") {
+        Some("tiff")
     } else {
         None
     }

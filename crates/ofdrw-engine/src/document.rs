@@ -107,6 +107,17 @@ impl OfdDocument {
                         }
                     }
                 }
+                // Fallback to Seal/BaseLoc (e.g. Seal.esl)
+                if report.seal_image.is_none() {
+                    if let Some(ref sl_loc) = report.seal_loc {
+                        if let Ok(resolved) = resolve_package_path(&sig_dir, sl_loc) {
+                            if let Some(bytes) = container.read_bytes_opt(&resolved) {
+                                report.seal_image = ofdrw_crypto::extract_embedded_image(&bytes)
+                                    .map(|(ext, d)| (ext.to_string(), d));
+                            }
+                        }
+                    }
+                }
                 signatures.push(report);
             }
         }

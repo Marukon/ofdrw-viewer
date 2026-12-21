@@ -135,6 +135,11 @@ impl<'a> RenderContext<'a> {
             if iw == 0 || ih == 0 {
                 continue;
             }
+            let blend_mode = if uses_multiply_blend(&rgba) {
+                tiny_skia::BlendMode::Multiply
+            } else {
+                tiny_skia::BlendMode::SourceOver
+            };
             let Some(mut src_pixmap) = Pixmap::new(iw, ih) else { continue; };
             premultiply_rgba_into(&rgba, src_pixmap.data_mut());
 
@@ -149,12 +154,26 @@ impl<'a> RenderContext<'a> {
                 let t = base_transform
                     .pre_translate(bx as f32, by as f32)
                     .pre_scale((bw / iw as f64) as f32, (bh / ih as f64) as f32);
+
+                // Support StampAnnot.Clip (e.g. 骑缝章 / split straddling seals)
+                let clip_mask = sa.clip.and_then(|[cx, cy, cw, ch]| {
+                    if cw <= 0.0 || ch <= 0.0 {
+                        return None;
+                    }
+                    let mut mask = Mask::new(pixmap.width(), pixmap.height())?;
+                    let rect = Rect::from_xywh(cx as f32, cy as f32, cw as f32, ch as f32)?;
+                    let path = PathBuilder::from_rect(rect);
+                    let mask_t = base_transform.pre_translate(bx as f32, by as f32);
+                    mask.fill_path(&path, FillRule::Winding, true, mask_t);
+                    Some(mask)
+                });
+
                 let paint = PixmapPaint {
                     opacity: 1.0,
-                    blend_mode: tiny_skia::BlendMode::SourceOver,
+                    blend_mode,
                     quality: FilterQuality::Bilinear,
                 };
-                pixmap.draw_pixmap(0, 0, src_pixmap.as_ref(), &paint, t, None);
+                pixmap.draw_pixmap(0, 0, src_pixmap.as_ref(), &paint, t, clip_mask.as_ref());
             }
         }
     }
@@ -795,3 +814,80 @@ pub fn pixmap_to_straight_rgba(pixmap: &Pixmap) -> Vec<u8> {
     }
     out
 }
+
+/// Determine whether an electronic seal image should use `Multiply` blending.
+///
+/// Mirrors the original `usesMultiplyBlend` logic:
+/// - Opaque white-background seals (JPEG / BMP / non-transparent PNG) use `Multiply`
+///   so white background pixels become transparent over underlying text and table lines.
+/// - Seals with semi-transparent anti-aliased pixels or binary alpha masks (single ink
+///   color + alpha 0/255) use `SourceOver` so edges remain crisp red instead of washing out.
+fn uses_multiply_blend(rgba: &RgbaImage) -> bool {
+    let pixels = rgba.as_raw();
+    let mut transparent = 0usize;
+    let mut total = 0usize;
+    let mut first_rgb: Option<u32> = None;
+    let mut distinct_rgb_gt_1 = false;
+
+    for px in pixels.chunks_exact(4) {
+        total += 1;
+        let a = px[3];
+        if a == 0 {
+            transparent += 1;
+            continue;
+        }
+        if a != 255 {
+            return false;
+        }
+        if !distinct_rgb_gt_1 {
+            let rgb = ((px[0] as u32) << 16) | ((px[1] as u32) << 8) | (px[2] as u32);
+            match first_rgb {
+                None => first_rgb = Some(rgb),
+                Some(prev) if prev != rgb => distinct_rgb_gt_1 = true,
+                _ => {}
+            }
+        }
+    }
+
+    if transparent > 0 {
+        return distinct_rgb_gt_1 || total == 0;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+
+    #[test]
+    fn test_opaque_white_seal_uses_multiply() {
+        let mut img = RgbaImage::new(2, 2);
+        img.put_pixel(0, 0, Rgba([255, 255, 255, 255]));
+        img.put_pixel(1, 0, Rgba([220, 38, 38, 255]));
+        img.put_pixel(0, 1, Rgba([255, 255, 255, 255]));
+        img.put_pixel(1, 1, Rgba([255, 255, 255, 255]));
+        assert!(uses_multiply_blend(&img));
+    }
+
+    #[test]
+    fn test_binary_alpha_mask_seal_uses_source_over() {
+        let mut img = RgbaImage::new(2, 2);
+        img.put_pixel(0, 0, Rgba([0, 0, 0, 0]));
+        img.put_pixel(1, 0, Rgba([220, 38, 38, 255]));
+        img.put_pixel(0, 1, Rgba([0, 0, 0, 0]));
+        img.put_pixel(1, 1, Rgba([220, 38, 38, 255]));
+        assert!(!uses_multiply_blend(&img));
+    }
+
+    #[test]
+    fn test_semitransparent_seal_uses_source_over() {
+        let mut img = RgbaImage::new(2, 2);
+        img.put_pixel(0, 0, Rgba([255, 255, 255, 255]));
+        img.put_pixel(1, 0, Rgba([220, 38, 38, 128]));
+        img.put_pixel(0, 1, Rgba([255, 255, 255, 255]));
+        img.put_pixel(1, 1, Rgba([220, 38, 38, 255]));
+        assert!(!uses_multiply_blend(&img));
+    }
+}
+
