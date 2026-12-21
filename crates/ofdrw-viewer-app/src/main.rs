@@ -350,43 +350,97 @@ impl OfdViewerApp {
         }
     }
 
+    fn divider_color(&self) -> Color32 {
+        if self.dark_mode {
+            Color32::from_rgb(39, 39, 42) // zinc-800
+        } else {
+            Color32::from_rgb(229, 231, 235) // gray-200
+        }
+    }
+
+    fn pill_bg(&self) -> Color32 {
+        if self.dark_mode {
+            Color32::from_rgb(39, 39, 42) // zinc-800
+        } else {
+            Color32::from_rgb(243, 244, 246) // gray-100
+        }
+    }
+
+    fn canvas_bg(&self) -> Color32 {
+        if self.dark_mode {
+            Color32::from_rgb(9, 9, 11) // zinc-950
+        } else {
+            Color32::from_rgb(243, 244, 246) // gray-100
+        }
+    }
+
     fn apply_theme(&self, ctx: &egui::Context) {
         let mut visuals = if self.dark_mode {
             egui::Visuals::dark()
         } else {
             egui::Visuals::light()
         };
-        visuals.selection.bg_fill = ACCENT.gamma_multiply(0.24);
-        visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
-        visuals.window_corner_radius = CornerRadius::same(8);
-        visuals.menu_corner_radius = CornerRadius::same(6);
-        visuals.widgets.inactive.corner_radius = CornerRadius::same(5);
-        visuals.widgets.hovered.corner_radius = CornerRadius::same(5);
-        visuals.widgets.active.corner_radius = CornerRadius::same(5);
-        if !self.dark_mode {
-            visuals.panel_fill = Color32::from_rgb(248, 249, 251);
-            visuals.faint_bg_color = Color32::from_rgb(241, 243, 247);
+        let chrome = if self.dark_mode {
+            Color32::from_rgb(24, 24, 27) // zinc-900
         } else {
-            visuals.panel_fill = Color32::from_rgb(32, 34, 39);
-            visuals.faint_bg_color = Color32::from_rgb(40, 43, 50);
-        }
+            Color32::WHITE
+        };
+        let hover = if self.dark_mode {
+            Color32::from_rgb(39, 39, 42)
+        } else {
+            Color32::from_rgb(243, 244, 246)
+        };
+        let active = if self.dark_mode {
+            Color32::from_rgb(52, 52, 58)
+        } else {
+            Color32::from_rgb(229, 231, 235)
+        };
+        let div = self.divider_color();
+
+        visuals.panel_fill = chrome;
+        visuals.window_fill = chrome;
+        visuals.faint_bg_color = hover;
+        visuals.extreme_bg_color = hover;
+        visuals.window_stroke = Stroke::new(1.0_f32, div);
+        visuals.window_corner_radius = CornerRadius::same(10);
+        visuals.menu_corner_radius = CornerRadius::same(8);
+        visuals.window_shadow = egui::epaint::Shadow {
+            offset: [0, 8],
+            blur: 24,
+            spread: 0,
+            color: Color32::from_black_alpha(if self.dark_mode { 90 } else { 22 }),
+        };
+        visuals.popup_shadow = egui::epaint::Shadow {
+            offset: [0, 4],
+            blur: 16,
+            spread: 0,
+            color: Color32::from_black_alpha(if self.dark_mode { 80 } else { 18 }),
+        };
+        visuals.selection.bg_fill = ACCENT.gamma_multiply(0.18);
+        visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, div);
+        visuals.widgets.inactive.corner_radius = CornerRadius::same(6);
+        visuals.widgets.inactive.bg_fill = hover;
+        visuals.widgets.inactive.weak_bg_fill = hover;
+        visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+        visuals.widgets.hovered.corner_radius = CornerRadius::same(6);
+        visuals.widgets.hovered.bg_fill = hover;
+        visuals.widgets.hovered.weak_bg_fill = hover;
+        visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+        visuals.widgets.active.corner_radius = CornerRadius::same(6);
+        visuals.widgets.active.bg_fill = active;
+        visuals.widgets.active.weak_bg_fill = active;
+        visuals.widgets.active.bg_stroke = Stroke::NONE;
         ctx.set_visuals(visuals);
     }
 
     fn render_toolbar(&mut self, ctx: &egui::Context) {
+        let div = self.divider_color();
         let frame = egui::Frame::NONE
             .fill(ctx.style().visuals.panel_fill)
-            .inner_margin(egui::Margin::symmetric(8, 5))
-            .stroke(Stroke::new(
-                1.0_f32,
-                if self.dark_mode {
-                    Color32::from_gray(52)
-                } else {
-                    Color32::from_rgb(224, 228, 234)
-                },
-            ));
+            .inner_margin(egui::Margin::symmetric(12, 7));
 
-        egui::TopBottomPanel::top("toolbar")
+        let resp = egui::TopBottomPanel::top("toolbar")
             .frame(frame)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -586,25 +640,24 @@ impl OfdViewerApp {
                     });
                 });
             });
+        let bar_rect = resp.response.rect;
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("toolbar_line")))
+            .line_segment(
+                [Pos2::new(bar_rect.left(), bar_rect.bottom()), Pos2::new(bar_rect.right(), bar_rect.bottom())],
+                Stroke::new(1.0_f32, div),
+            );
     }
 
     fn render_findbar(&mut self, ctx: &egui::Context) {
         if !self.show_findbar {
             return;
         }
-        egui::TopBottomPanel::top("findbar")
+        let div = self.divider_color();
+        let resp = egui::TopBottomPanel::top("findbar")
             .frame(
                 egui::Frame::NONE
                     .fill(ctx.style().visuals.faint_bg_color)
-                    .inner_margin(egui::Margin::symmetric(10, 5))
-                    .stroke(Stroke::new(
-                        1.0_f32,
-                        if self.dark_mode {
-                            Color32::from_gray(52)
-                        } else {
-                            Color32::from_rgb(224, 228, 234)
-                        },
-                    )),
+                    .inner_margin(egui::Margin::symmetric(12, 6)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -650,86 +703,104 @@ impl OfdViewerApp {
                     });
                 });
             });
+        let fr = resp.response.rect;
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("findbar_line")))
+            .line_segment(
+                [Pos2::new(fr.left(), fr.bottom()), Pos2::new(fr.right(), fr.bottom())],
+                Stroke::new(1.0_f32, div),
+            );
     }
 
     fn render_sidebar(&mut self, ctx: &egui::Context) {
         if !self.show_sidebar {
             return;
         }
-        let border_col = if self.dark_mode {
-            Color32::from_gray(52)
+        let div = self.divider_color();
+        let pill_bg = self.pill_bg();
+        let active_pill = if self.dark_mode {
+            Color32::from_rgb(24, 24, 27)
         } else {
-            Color32::from_rgb(224, 228, 234)
+            Color32::WHITE
         };
-        egui::SidePanel::left("sidebar")
+        let resp = egui::SidePanel::left("sidebar")
             .resizable(true)
-            .default_width(236.0)
-            .min_width(204.0)
+            .default_width(240.0)
+            .min_width(210.0)
             .max_width(360.0)
             .frame(
                 egui::Frame::NONE
                     .fill(ctx.style().visuals.panel_fill)
-                    .stroke(Stroke::new(1.0_f32, border_col))
-                    .inner_margin(egui::Margin::symmetric(6, 6)),
+                    .inner_margin(egui::Margin::symmetric(10, 10)),
             )
             .show(ctx, |ui| {
-                // Single-row 4 equal-width segmented tabs with vector icons
+                // Modern flat segmented tab control inside a soft rounded pill track
                 let tabs = [
                     (SidebarTab::Thumbnails, Icon::Thumbnails, "缩略图"),
                     (SidebarTab::Outline, Icon::Outline, "大纲"),
                     (SidebarTab::Layers, Icon::Layers, "图层"),
                     (SidebarTab::Attachments, Icon::Attachment, "附件"),
                 ];
-                let avail_w = ui.available_width();
-                let tab_w = (avail_w - 6.0) / 4.0;
-                let tab_h = 44.0;
+                egui::Frame::NONE
+                    .fill(pill_bg)
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::same(3))
+                    .show(ui, |ui| {
+                        let avail_w = ui.available_width();
+                        let tab_w = (avail_w - 6.0) / 4.0;
+                        let tab_h = 42.0;
 
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    for (tab, icon, label) in tabs {
-                        let active = self.sidebar_tab == tab;
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, tab_h), Sense::click());
-                        if active {
-                            ui.painter()
-                                .rect_filled(rect, CornerRadius::same(6), ACCENT.gamma_multiply(0.14));
-                            ui.painter().rect_stroke(
-                                rect,
-                                CornerRadius::same(6),
-                                Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.35)),
-                                egui::StrokeKind::Inside,
-                            );
-                        } else if resp.hovered() {
-                            ui.painter().rect_filled(
-                                rect,
-                                CornerRadius::same(6),
-                                ui.visuals().widgets.hovered.bg_fill,
-                            );
-                        }
-                        let col = if active { ACCENT } else { ui.visuals().text_color() };
-                        let ic_rect = Rect::from_center_size(
-                            Pos2::new(rect.center().x, rect.top() + 14.0),
-                            Vec2::splat(15.0),
-                        );
-                        paint_icon(ui.painter(), ic_rect, icon, col);
-                        let galley = ui.painter().layout_no_wrap(
-                            label.to_owned(),
-                            egui::FontId::proportional(11.5),
-                            col,
-                        );
-                        ui.painter().galley(
-                            Pos2::new(rect.center().x - galley.size().x * 0.5, rect.bottom() - 16.0),
-                            galley,
-                            col,
-                        );
-                        if resp.clicked() {
-                            self.sidebar_tab = tab;
-                        }
-                    }
-                });
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            for (tab, icon, label) in tabs {
+                                let active = self.sidebar_tab == tab;
+                                let (rect, resp) =
+                                    ui.allocate_exact_size(Vec2::new(tab_w, tab_h), Sense::click());
+                                if active {
+                                    ui.painter().rect_filled(
+                                        rect.translate(Vec2::new(0.0, 1.0)),
+                                        CornerRadius::same(6),
+                                        Color32::from_black_alpha(if self.dark_mode { 45 } else { 14 }),
+                                    );
+                                    ui.painter()
+                                        .rect_filled(rect, CornerRadius::same(6), active_pill);
+                                } else if resp.hovered() {
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        CornerRadius::same(6),
+                                        active_pill.gamma_multiply(0.5),
+                                    );
+                                }
+                                let col = if active {
+                                    ACCENT
+                                } else {
+                                    ui.visuals().weak_text_color()
+                                };
+                                let ic_rect = Rect::from_center_size(
+                                    Pos2::new(rect.center().x, rect.top() + 14.0),
+                                    Vec2::splat(14.0),
+                                );
+                                paint_icon(ui.painter(), ic_rect, icon, col);
+                                let galley = ui.painter().layout_no_wrap(
+                                    label.to_owned(),
+                                    egui::FontId::proportional(11.0),
+                                    col,
+                                );
+                                ui.painter().galley(
+                                    Pos2::new(
+                                        rect.center().x - galley.size().x * 0.5,
+                                        rect.bottom() - 15.5,
+                                    ),
+                                    galley,
+                                    col,
+                                );
+                                if resp.clicked() {
+                                    self.sidebar_tab = tab;
+                                }
+                            }
+                        });
+                    });
 
-                ui.add_space(4.0);
-                ui.separator();
-                ui.add_space(4.0);
+                ui.add_space(10.0);
 
                 egui::ScrollArea::vertical().show(ui, |ui| match self.sidebar_tab {
                     SidebarTab::Thumbnails => self.ui_thumbnails(ui, ctx),
@@ -738,34 +809,42 @@ impl OfdViewerApp {
                     SidebarTab::Attachments => self.ui_attachments(ui),
                 });
             });
+        let sr = resp.response.rect;
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("sidebar_line")))
+            .line_segment(
+                [Pos2::new(sr.right(), sr.top()), Pos2::new(sr.right(), sr.bottom())],
+                Stroke::new(1.0_f32, div),
+            );
     }
 
     fn ui_thumbnails(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let count = self.doc.as_ref().map(|d| d.page_count()).unwrap_or(0);
         if count == 0 {
-            ui.centered_and_justified(|ui| {
+            ui.add_space(28.0);
+            ui.vertical_centered(|ui| {
                 ui.weak("暂无页面");
             });
             return;
         }
+        let inactive_border = self.divider_color();
         for i in 0..count {
             let is_active = i == self.current_page;
             let frame_stroke = if is_active {
                 Stroke::new(2.0_f32, ACCENT)
             } else {
-                Stroke::new(1.0_f32, Color32::from_gray(180))
+                Stroke::new(1.0_f32, inactive_border)
             };
             ui.vertical_centered(|ui| {
                 if let Some(tex) = self.get_or_render_thumb_tex(ctx, i) {
                     let size = tex.size_vec2();
-                    let max_w = (ui.available_width() - 28.0).clamp(90.0, 175.0);
+                    let max_w = (ui.available_width() - 32.0).clamp(90.0, 175.0);
                     let scale = (max_w / size.x.max(1.0)).min(1.0);
                     let display = size * scale;
                     let (rect, resp) = ui.allocate_exact_size(display, Sense::click());
                     ui.painter().rect_filled(
-                        rect.translate(Vec2::new(1.5, 1.5)),
-                        CornerRadius::same(2),
-                        Color32::from_black_alpha(30),
+                        rect.translate(Vec2::new(0.0, 2.0)),
+                        CornerRadius::same(4),
+                        Color32::from_black_alpha(if self.dark_mode { 60 } else { 18 }),
                     );
                     ui.painter().image(
                         tex.id(),
@@ -774,7 +853,7 @@ impl OfdViewerApp {
                         Color32::WHITE,
                     );
                     ui.painter()
-                        .rect_stroke(rect, CornerRadius::same(2), frame_stroke, egui::StrokeKind::Outside);
+                        .rect_stroke(rect, CornerRadius::same(4), frame_stroke, egui::StrokeKind::Outside);
                     if resp.clicked() {
                         self.goto_page(i);
                     }
@@ -1019,21 +1098,34 @@ impl OfdViewerApp {
     }
 
     fn render_viewport(&mut self, ctx: &egui::Context) {
-        let bg = if self.dark_mode {
-            Color32::from_rgb(24, 26, 30)
+        let bg = self.canvas_bg();
+        let chip_bg = if self.dark_mode {
+            Color32::from_rgb(24, 24, 27)
         } else {
-            Color32::from_rgb(230, 233, 238)
+            Color32::WHITE
         };
+        let div = self.divider_color();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(bg))
             .show(ctx, |ui| {
                 if let Some(err) = self.error_banner.clone() {
                     egui::Frame::NONE
-                        .fill(Color32::from_rgb(254, 226, 226))
-                        .inner_margin(egui::Margin::symmetric(10, 6))
+                        .fill(if self.dark_mode {
+                            Color32::from_rgb(69, 10, 10)
+                        } else {
+                            Color32::from_rgb(254, 226, 226)
+                        })
+                        .inner_margin(egui::Margin::symmetric(12, 8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.colored_label(Color32::from_rgb(153, 27, 27), err);
+                                ui.colored_label(
+                                    if self.dark_mode {
+                                        Color32::from_rgb(254, 202, 202)
+                                    } else {
+                                        Color32::from_rgb(153, 27, 27)
+                                    },
+                                    err,
+                                );
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if icon_button(ui, Icon::Close, false, true, "关闭提示").clicked() {
                                         self.error_banner = None;
@@ -1046,25 +1138,48 @@ impl OfdViewerApp {
                 let Some(page_count) = self.doc.as_ref().map(|d| d.page_count()) else {
                     ui.centered_and_justified(|ui| {
                         ui.vertical_centered(|ui| {
-                            let top_pad = (ui.available_height() * 0.24).max(32.0);
+                            let top_pad = (ui.available_height() * 0.22).max(28.0);
                             ui.add_space(top_pad);
                             if let Some(ref logo) = self.logo_texture {
-                                ui.image(egui::load::SizedTexture::new(logo.id(), Vec2::splat(76.0)));
-                                ui.add_space(12.0);
+                                ui.image(egui::load::SizedTexture::new(logo.id(), Vec2::splat(72.0)));
+                                ui.add_space(14.0);
                             }
-                            ui.heading("OFDRW-Viewer");
-                            ui.add_space(4.0);
-                            ui.label(RichText::new("Windows 原生 OFD 版式文档阅读器 · 支持另存为 PDF").weak());
-                            ui.add_space(16.0);
-                            let btn = egui::Button::new(RichText::new("  打开 OFD 文件  ").color(Color32::WHITE))
-                                .fill(ACCENT)
-                                .corner_radius(CornerRadius::same(6))
-                                .min_size(Vec2::new(150.0, 34.0));
+                            ui.label(RichText::new("OFDRW-Viewer").size(22.0).strong());
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("原生 OFD 版式文档阅读器 · 支持另存为 PDF 与签章校验").weak());
+                            ui.add_space(20.0);
+                            let btn = egui::Button::new(
+                                RichText::new("打开 OFD 文件").size(13.5).color(Color32::WHITE),
+                            )
+                            .fill(ACCENT)
+                            .corner_radius(CornerRadius::same(8))
+                            .min_size(Vec2::new(160.0, 38.0));
                             if ui.add(btn).clicked() {
                                 self.open_file_dialog();
                             }
-                            ui.add_space(8.0);
-                            ui.label(RichText::new("也可以直接拖拽 .ofd 文件至此窗口").small().weak());
+                            ui.add_space(14.0);
+                            ui.label(RichText::new("或直接拖拽 .ofd 文件至此窗口").small().weak());
+                            ui.add_space(20.0);
+                            // Subtle keyboard shortcut hint pills
+                            ui.horizontal(|ui| {
+                                let total_w = 276.0;
+                                let pad = ((ui.available_width() - total_w) * 0.5).max(0.0);
+                                ui.add_space(pad);
+                                for (key, desc) in [("Ctrl+O", "打开"), ("Ctrl+S", "导出PDF"), ("Ctrl+F", "查找")] {
+                                    egui::Frame::NONE
+                                        .fill(chip_bg)
+                                        .stroke(Stroke::new(1.0_f32, div))
+                                        .corner_radius(CornerRadius::same(6))
+                                        .inner_margin(egui::Margin::symmetric(8, 4))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 5.0;
+                                                ui.label(RichText::new(key).small().strong());
+                                                ui.label(RichText::new(desc).small().weak());
+                                            });
+                                        });
+                                }
+                            });
                         });
                     });
                     return;
@@ -1075,7 +1190,7 @@ impl OfdViewerApp {
 
                 egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
                     ui.vertical_centered(|ui| {
-                        ui.add_space(14.0);
+                        ui.add_space(18.0);
                         match self.view_mode {
                             ViewMode::Single => {
                                 self.draw_page_card(ui, ctx, self.current_page, base_dpi, render_dpi);
@@ -1083,11 +1198,11 @@ impl OfdViewerApp {
                             ViewMode::Continuous => {
                                 for i in 0..page_count {
                                     self.draw_page_card(ui, ctx, i, base_dpi, render_dpi);
-                                    ui.add_space(12.0);
+                                    ui.add_space(16.0);
                                 }
                             }
                         }
-                        ui.add_space(20.0);
+                        ui.add_space(24.0);
                     });
                 });
             });
@@ -1114,9 +1229,17 @@ impl OfdViewerApp {
 
         let (rect, _) = ui.allocate_exact_size(draw_size, Sense::hover());
 
-        let shadow = rect.translate(Vec2::new(2.5, 2.5));
-        ui.painter()
-            .rect_filled(shadow, CornerRadius::same(2), Color32::from_black_alpha(38));
+        // Soft layered flat elevation shadow
+        ui.painter().rect_filled(
+            rect.expand2(Vec2::new(4.0, 4.0)).translate(Vec2::new(0.0, 3.0)),
+            CornerRadius::same(4),
+            Color32::from_black_alpha(if self.dark_mode { 55 } else { 10 }),
+        );
+        ui.painter().rect_filled(
+            rect.expand2(Vec2::new(1.0, 1.0)).translate(Vec2::new(0.0, 1.0)),
+            CornerRadius::same(2),
+            Color32::from_black_alpha(if self.dark_mode { 70 } else { 16 }),
+        );
         ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::WHITE);
 
         if let Some(tex) = self.get_or_render_page_tex(ctx, page_index, render_dpi) {
@@ -1167,19 +1290,12 @@ impl OfdViewerApp {
     }
 
     fn render_statusbar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("statusbar")
+        let div = self.divider_color();
+        let resp = egui::TopBottomPanel::bottom("statusbar")
             .frame(
                 egui::Frame::NONE
                     .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(egui::Margin::symmetric(10, 4))
-                    .stroke(Stroke::new(
-                        1.0_f32,
-                        if self.dark_mode {
-                            Color32::from_gray(52)
-                        } else {
-                            Color32::from_rgb(224, 228, 234)
-                        },
-                    )),
+                    .inner_margin(egui::Margin::symmetric(12, 5)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -1193,6 +1309,12 @@ impl OfdViewerApp {
                     });
                 });
             });
+        let br = resp.response.rect;
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("statusbar_line")))
+            .line_segment(
+                [Pos2::new(br.left(), br.top()), Pos2::new(br.right(), br.top())],
+                Stroke::new(1.0_f32, div),
+            );
     }
 }
 

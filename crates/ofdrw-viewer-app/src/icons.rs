@@ -216,23 +216,23 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     }
 }
 
-/// Square icon-only toolbar button with crisp hover & active styling.
+/// Square icon-only toolbar button with crisp flat hover & active styling.
 pub fn icon_button(ui: &mut Ui, icon: Icon, active: bool, enabled: bool, tooltip: &str) -> Response {
-    let size = Vec2::splat(26.0);
+    let size = Vec2::splat(28.0);
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     let visuals = ui.visuals();
     let accent = Color32::from_rgb(37, 99, 235);
 
     if active {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(5), accent.gamma_multiply(0.16));
+            .rect_filled(rect, CornerRadius::same(6), accent.gamma_multiply(0.14));
     } else if enabled && resp.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(5), visuals.widgets.hovered.bg_fill);
+            .rect_filled(rect, CornerRadius::same(6), visuals.widgets.hovered.bg_fill);
     }
 
     let color = if !enabled {
-        visuals.weak_text_color().gamma_multiply(0.55)
+        visuals.weak_text_color().gamma_multiply(0.45)
     } else if active {
         accent
     } else {
@@ -256,47 +256,41 @@ pub fn icon_text_button(
 ) -> Response {
     let font_id = egui::FontId::proportional(13.0);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font_id, ui.visuals().text_color());
-    let desired = Vec2::new(15.0 + 5.0 + galley.size().x + 14.0, 26.0);
+    let desired = Vec2::new(15.0 + 6.0 + galley.size().x + 18.0, 28.0);
     let (rect, resp) = ui.allocate_exact_size(desired, if enabled { Sense::click() } else { Sense::hover() });
     let visuals = ui.visuals();
     let accent = Color32::from_rgb(37, 99, 235);
 
     if active {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(5), accent.gamma_multiply(0.16));
-        ui.painter().rect_stroke(
-            rect,
-            CornerRadius::same(5),
-            Stroke::new(1.0_f32, accent.gamma_multiply(0.45)),
-            egui::StrokeKind::Inside,
-        );
+            .rect_filled(rect, CornerRadius::same(6), accent.gamma_multiply(0.14));
     } else if enabled && resp.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(5), visuals.widgets.hovered.bg_fill);
+            .rect_filled(rect, CornerRadius::same(6), visuals.widgets.hovered.bg_fill);
     }
 
     let color = if !enabled {
-        visuals.weak_text_color().gamma_multiply(0.55)
+        visuals.weak_text_color().gamma_multiply(0.45)
     } else if active {
         accent
     } else {
         visuals.text_color()
     };
 
-    let icon_center = Pos2::new(rect.left() + 14.0, rect.center().y);
+    let icon_center = Pos2::new(rect.left() + 15.0, rect.center().y);
     paint_icon(
         ui.painter(),
         Rect::from_center_size(icon_center, Vec2::splat(14.5)),
         icon,
         color,
     );
-    let text_pos = Pos2::new(rect.left() + 26.0, rect.center().y - galley.size().y * 0.5);
+    let text_pos = Pos2::new(rect.left() + 27.5, rect.center().y - galley.size().y * 0.5);
     let galley_colored = ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.0), color);
     ui.painter().galley(text_pos, galley_colored, color);
 
     if let Some(bc) = badge_color {
         ui.painter()
-            .circle_filled(Pos2::new(rect.right() - 6.0, rect.top() + 6.0), 3.3, bc);
+            .circle_filled(Pos2::new(rect.right() - 6.0, rect.top() + 6.5), 3.3, bc);
     }
 
     resp
@@ -314,7 +308,7 @@ pub fn icon_dropdown_button(
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font_id, ui.visuals().text_color());
-    let desired = Vec2::new(26.0 + galley.size().x + 20.0, 26.0);
+    let desired = Vec2::new(27.5 + galley.size().x + 22.0, 28.0);
     let (rect, resp) = ui.allocate_exact_size(
         desired,
         if enabled {
@@ -328,43 +322,37 @@ pub fn icon_dropdown_button(
 
     if active {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(5), accent.gamma_multiply(0.16));
-        ui.painter().rect_stroke(
-            rect,
-            CornerRadius::same(5),
-            Stroke::new(1.0_f32, accent.gamma_multiply(0.45)),
-            egui::StrokeKind::Inside,
-        );
+            .rect_filled(rect, CornerRadius::same(6), accent.gamma_multiply(0.14));
     } else if enabled && resp.hovered() {
         ui.painter()
-            .rect_filled(rect, CornerRadius::same(5), visuals.widgets.hovered.bg_fill);
+            .rect_filled(rect, CornerRadius::same(6), visuals.widgets.hovered.bg_fill);
     }
 
     let color = if !enabled {
-        visuals.weak_text_color().gamma_multiply(0.55)
+        visuals.weak_text_color().gamma_multiply(0.45)
     } else if active {
         accent
     } else {
         visuals.text_color()
     };
 
-    let icon_center = Pos2::new(rect.left() + 14.0, rect.center().y);
+    let icon_center = Pos2::new(rect.left() + 15.0, rect.center().y);
     paint_icon(
         ui.painter(),
         Rect::from_center_size(icon_center, Vec2::splat(14.5)),
         icon,
         color,
     );
-    let text_pos = Pos2::new(rect.left() + 26.0, rect.center().y - galley.size().y * 0.5);
+    let text_pos = Pos2::new(rect.left() + 27.5, rect.center().y - galley.size().y * 0.5);
     let galley_colored =
         ui.painter()
             .layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.0), color);
     ui.painter().galley(text_pos, galley_colored, color);
 
-    let chevron_center = Pos2::new(rect.right() - 10.0, rect.center().y);
+    let chevron_center = Pos2::new(rect.right() - 10.5, rect.center().y);
     paint_icon(
         ui.painter(),
-        Rect::from_center_size(chevron_center, Vec2::splat(11.0)),
+        Rect::from_center_size(chevron_center, Vec2::splat(10.5)),
         Icon::ChevronDown,
         color,
     );
