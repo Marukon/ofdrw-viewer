@@ -158,6 +158,11 @@ impl OfdDocument {
         self.container.read_bytes(&item.file_loc)
     }
 
+    /// Export all pages of this document into a multi-page PDF 1.4 byte buffer.
+    pub fn export_pdf(&self, dpi: f32, visibility: LayerVisibility) -> Result<Vec<u8>> {
+        crate::pdf::export_document_to_pdf(self, dpi, visibility, 90)
+    }
+
     pub fn render_page(&self, page_index: usize, dpi: f32, visibility: LayerVisibility) -> Result<RenderedPage> {
         let page = self
             .parsed

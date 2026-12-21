@@ -8,11 +8,13 @@ pub mod model;
 pub mod parser;
 pub mod path;
 pub mod path_parse;
+pub mod pdf;
 pub mod render;
 pub mod xml_utils;
 
 pub use document::{OfdDocument, RenderedPage};
 pub use error::{OfdError, OfdWarning, Result};
+pub use pdf::export_document_to_pdf;
 pub use model::{
     AttachmentItem, BookmarkItem, Box2D, DocInfo, LayerKind, LayerVisibility, Matrix2D,
     OutlineItem, SearchHit, SignatureRef, TextSpan,

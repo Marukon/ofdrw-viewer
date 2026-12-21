@@ -71,6 +71,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ofdrw-cli render failed" }
           if (-not (Test-Path "smoke_out\page-001.png")) { throw "Rendered PNG not found" }
 
+          Write-Host "=== export PDF ==="
+          & $cli pdf demo/public/samples/doc1File.ofd --out smoke_out\doc1File.pdf --dpi 120
+          if ($LASTEXITCODE -ne 0) { throw "ofdrw-cli pdf failed" }
+          if (-not (Test-Path "smoke_out\doc1File.pdf")) { throw "Exported PDF not found" }
+
       - name: Package Windows release archive
         shell: pwsh
         run: |

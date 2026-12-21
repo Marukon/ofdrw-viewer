@@ -40,6 +40,14 @@ enum Commands {
     Verify {
         file: PathBuf,
     },
+    /// 将 OFD 文档导出为多页 PDF 文件
+    Pdf {
+        file: PathBuf,
+        #[arg(short, long, default_value = "output.pdf")]
+        out: PathBuf,
+        #[arg(short, long, default_value_t = 180.0)]
+        dpi: f32,
+    },
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -141,6 +149,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     println!("  - [{}] ({}) {}", st, r.algorithm, r.file_ref);
                 }
             }
+        }
+        Commands::Pdf { file, out, dpi } => {
+            let doc = OfdDocument::open_file(&file)?;
+            let pdf_bytes = doc.export_pdf(dpi, LayerVisibility::default())?;
+            if let Some(parent) = out.parent() {
+                if !parent.as_os_str().is_empty() {
+                    std::fs::create_dir_all(parent)?;
+                }
+            }
+            std::fs::write(&out, &pdf_bytes)?;
+            println!(
+                "Exported {} pages ({} bytes) -> {}",
+                doc.page_count(),
+                pdf_bytes.len(),
+                out.display()
+            );
         }
     }
     Ok(())

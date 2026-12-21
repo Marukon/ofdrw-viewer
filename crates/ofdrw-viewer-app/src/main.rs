@@ -1,24 +1,26 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod icons;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    self, Color32, ColorImage, Key, Modifiers, Pos2, Rect, RichText, Sense, Stroke, TextureHandle,
-    TextureOptions, Vec2,
+    self, Color32, ColorImage, CornerRadius, IconData, Key, Modifiers, Pos2, Rect, RichText, Sense,
+    Stroke, TextureHandle, TextureOptions, Vec2,
 };
-use ofdrw_engine::{
-    LayerVisibility, OfdDocument, OutlineItem, ReferenceStatus, SearchHit,
-};
+use icons::{icon_button, icon_text_button, paint_icon, Icon};
+use ofdrw_engine::{LayerVisibility, OfdDocument, OutlineItem, ReferenceStatus, SearchHit};
+
+const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
+const ACCENT: Color32 = Color32::from_rgb(37, 99, 235);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SidebarTab {
     Thumbnails,
     Outline,
     Layers,
-    Signatures,
     Attachments,
-    Info,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,14 +34,21 @@ struct OfdViewerApp {
     current_page: usize,
     page_input: String,
     zoom: f32,
-    rotation_quads: u8, // 0, 1, 2, 3 (x90 deg)
+    rotation_quads: u8,
     view_mode: ViewMode,
     dark_mode: bool,
 
-    // Sidebar & Findbar
+    // Sidebar (4 concise tabs on one row)
     show_sidebar: bool,
     sidebar_tab: SidebarTab,
+
+    // Top-bar panels / dialogs
     show_findbar: bool,
+    show_export_menu: bool,
+    show_signatures_dialog: bool,
+    show_info_dialog: bool,
+
+    // Search state
     search_query: String,
     search_hits: Vec<SearchHit>,
     active_hit: usize,
@@ -51,6 +60,8 @@ struct OfdViewerApp {
     // Render caches
     page_textures: HashMap<(usize, u32, u64), TextureHandle>,
     thumb_textures: HashMap<(usize, u64), TextureHandle>,
+    logo_texture: Option<TextureHandle>,
+
     status_message: String,
     error_banner: Option<String>,
 }
@@ -68,6 +79,9 @@ impl Default for OfdViewerApp {
             show_sidebar: true,
             sidebar_tab: SidebarTab::Thumbnails,
             show_findbar: false,
+            show_export_menu: false,
+            show_signatures_dialog: false,
+            show_info_dialog: false,
             search_query: String::new(),
             search_hits: Vec::new(),
             active_hit: 0,
@@ -75,7 +89,8 @@ impl Default for OfdViewerApp {
             visibility_rev: 0,
             page_textures: HashMap::new(),
             thumb_textures: HashMap::new(),
-            status_message: "就绪 — 点击「打开」或拖拽 .ofd 文件到窗口".to_string(),
+            logo_texture: None,
+            status_message: "就绪 — 点击「打开」或拖拽 .ofd 文件至此窗口".to_string(),
             error_banner: None,
         }
     }
@@ -85,6 +100,7 @@ impl OfdViewerApp {
     fn new(cc: &eframe::CreationContext<'_>, initial_file: Option<PathBuf>) -> Self {
         install_cjk_fonts(&cc.egui_ctx);
         let mut app = Self::default();
+        app.logo_texture = load_logo_texture(&cc.egui_ctx);
         if let Some(path) = initial_file {
             app.open_path(&path);
         }
@@ -108,9 +124,9 @@ impl OfdViewerApp {
                 self.active_hit = 0;
                 self.error_banner = None;
                 self.status_message = if sig_count > 0 {
-                    format!("已打开: {name} ({count} 页，含 {sig_count} 个签章)")
+                    format!("已打开: {name}  |  {count} 页  |  {sig_count} 个电子签章")
                 } else {
-                    format!("已打开: {name} ({count} 页)")
+                    format!("已打开: {name}  |  {count} 页")
                 };
             }
             Err(err) => {
@@ -131,11 +147,8 @@ impl OfdViewerApp {
 
     fn export_current_page_png(&mut self) {
         let Some(doc) = self.doc.as_ref() else { return; };
-        let default_name = format!(
-            "{}-page-{:03}.png",
-            doc.file_name.trim_end_matches(".ofd"),
-            self.current_page + 1
-        );
+        let stem = doc.file_name.trim_end_matches(".ofd").trim_end_matches(".OFD");
+        let default_name = format!("{stem}-page-{:03}.png", self.current_page + 1);
         if let Some(path) = rfd::FileDialog::new()
             .set_file_name(&default_name)
             .add_filter("PNG 图片", &["png"])
@@ -146,16 +159,10 @@ impl OfdViewerApp {
                 .and_then(|p| p.encode_png())
             {
                 Ok(png) => match std::fs::write(&path, png) {
-                    Ok(()) => {
-                        self.status_message = format!("已导出当前页到 {}", path.display());
-                    }
-                    Err(e) => {
-                        self.error_banner = Some(format!("保存 PNG 失败: {e}"));
-                    }
+                    Ok(()) => self.status_message = format!("已导出当前页: {}", path.display()),
+                    Err(e) => self.error_banner = Some(format!("保存 PNG 失败: {e}")),
                 },
-                Err(e) => {
-                    self.error_banner = Some(format!("渲染/编码 PNG 失败: {e}"));
-                }
+                Err(e) => self.error_banner = Some(format!("渲染/编码 PNG 失败: {e}")),
             }
         }
     }
@@ -175,7 +182,33 @@ impl OfdViewerApp {
                     }
                 }
             }
-            self.status_message = format!("已批量导出 {ok_count}/{} 页至 {}", doc.page_count(), dir.display());
+            self.status_message = format!("已导出 {ok_count}/{} 页至 {}", doc.page_count(), dir.display());
+        }
+    }
+
+    fn export_pdf(&mut self) {
+        let Some(doc) = self.doc.as_ref() else { return; };
+        let stem = doc.file_name.trim_end_matches(".ofd").trim_end_matches(".OFD");
+        let default_name = format!("{stem}.pdf");
+        if let Some(path) = rfd::FileDialog::new()
+            .set_file_name(&default_name)
+            .add_filter("PDF 文档", &["pdf"])
+            .save_file()
+        {
+            match doc.export_pdf(180.0, self.visibility) {
+                Ok(bytes) => match std::fs::write(&path, &bytes) {
+                    Ok(()) => {
+                        self.status_message = format!(
+                            "已另存为 PDF ({} 页, {:.1} KB): {}",
+                            doc.page_count(),
+                            bytes.len() as f64 / 1024.0,
+                            path.display()
+                        );
+                    }
+                    Err(e) => self.error_banner = Some(format!("写入 PDF 失败: {e}")),
+                },
+                Err(e) => self.error_banner = Some(format!("导出 PDF 失败: {e}")),
+            }
         }
     }
 
@@ -212,7 +245,7 @@ impl OfdViewerApp {
         page_index: usize,
         dpi: f32,
     ) -> Option<TextureHandle> {
-        let dpi_key = (dpi.round() as u32).clamp(48, 300);
+        let dpi_key = (dpi.round() as u32).clamp(48, 288);
         let key = (page_index, dpi_key, self.visibility_rev);
         if let Some(tex) = self.page_textures.get(&key) {
             return Some(tex.clone());
@@ -228,7 +261,6 @@ impl OfdViewerApp {
             color_img,
             TextureOptions::LINEAR,
         );
-        // Simple cache cap to avoid unbounded memory usage on huge documents
         if self.page_textures.len() > 24 {
             self.page_textures.clear();
         }
@@ -261,7 +293,6 @@ impl OfdViewerApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        // Handle dropped .ofd files
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -285,6 +316,9 @@ impl OfdViewerApp {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::F)) {
             self.show_findbar = !self.show_findbar;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::S)) && self.doc.is_some() {
+            self.export_pdf();
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Plus) || i.consume_key(Modifiers::CTRL, Key::Equals)) {
             self.zoom = (self.zoom * 1.15).min(4.0);
@@ -316,193 +350,393 @@ impl OfdViewerApp {
         }
     }
 
+    fn apply_theme(&self, ctx: &egui::Context) {
+        let mut visuals = if self.dark_mode {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        };
+        visuals.selection.bg_fill = ACCENT.gamma_multiply(0.24);
+        visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
+        visuals.window_corner_radius = CornerRadius::same(8);
+        visuals.menu_corner_radius = CornerRadius::same(6);
+        visuals.widgets.inactive.corner_radius = CornerRadius::same(5);
+        visuals.widgets.hovered.corner_radius = CornerRadius::same(5);
+        visuals.widgets.active.corner_radius = CornerRadius::same(5);
+        if !self.dark_mode {
+            visuals.panel_fill = Color32::from_rgb(248, 249, 251);
+            visuals.faint_bg_color = Color32::from_rgb(241, 243, 247);
+        } else {
+            visuals.panel_fill = Color32::from_rgb(32, 34, 39);
+            visuals.faint_bg_color = Color32::from_rgb(40, 43, 50);
+        }
+        ctx.set_visuals(visuals);
+    }
+
     fn render_toolbar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.add_space(3.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("📂 打开").clicked() {
-                    self.open_file_dialog();
-                }
-                if ui
-                    .button(if self.show_sidebar { "◧ 隐藏侧栏" } else { "◧ 显示侧栏" })
-                    .clicked()
-                {
-                    self.show_sidebar = !self.show_sidebar;
-                }
+        let frame = egui::Frame::NONE
+            .fill(ctx.style().visuals.panel_fill)
+            .inner_margin(egui::Margin::symmetric(8, 5))
+            .stroke(Stroke::new(
+                1.0_f32,
+                if self.dark_mode {
+                    Color32::from_gray(52)
+                } else {
+                    Color32::from_rgb(224, 228, 234)
+                },
+            ));
 
-                ui.separator();
+        egui::TopBottomPanel::top("toolbar")
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
 
-                let page_count = self.doc.as_ref().map(|d| d.page_count()).unwrap_or(0);
-                let has_doc = page_count > 0;
-
-                if ui
-                    .add_enabled(has_doc && self.current_page > 0, egui::Button::new("◀"))
-                    .on_hover_text("上一页 (PageUp)")
-                    .clicked()
-                {
-                    self.goto_page(self.current_page.saturating_sub(1));
-                }
-
-                let te = ui.add_enabled(
-                    has_doc,
-                    egui::TextEdit::singleline(&mut self.page_input)
-                        .desired_width(40.0)
-                        .horizontal_align(egui::Align::Center),
-                );
-                if te.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    if let Ok(p) = self.page_input.trim().parse::<usize>() {
-                        if p >= 1 {
-                            self.goto_page(p - 1);
-                        }
+                    // Left: Open + Sidebar toggle
+                    if icon_text_button(ui, Icon::FolderOpen, "打开", false, true, None)
+                        .on_hover_text("打开 OFD 文件 (Ctrl+O)")
+                        .clicked()
+                    {
+                        self.open_file_dialog();
                     }
-                }
-                ui.label(format!("/ {page_count}"));
-
-                if ui
-                    .add_enabled(has_doc && self.current_page + 1 < page_count, egui::Button::new("▶"))
-                    .on_hover_text("下一页 (PageDown)")
+                    if icon_button(
+                        ui,
+                        Icon::Sidebar,
+                        self.show_sidebar,
+                        true,
+                        if self.show_sidebar { "隐藏侧栏" } else { "显示侧栏" },
+                    )
                     .clicked()
-                {
-                    self.goto_page(self.current_page + 1);
-                }
+                    {
+                        self.show_sidebar = !self.show_sidebar;
+                    }
 
-                ui.separator();
+                    ui.separator();
 
-                if ui.button("－").on_hover_text("缩小 (Ctrl+-)").clicked() {
-                    self.zoom = (self.zoom / 1.15).max(0.25);
-                }
-                ui.label(format!("{:.0}%", self.zoom * 100.0));
-                if ui.button("＋").on_hover_text("放大 (Ctrl++)").clicked() {
-                    self.zoom = (self.zoom * 1.15).min(4.0);
-                }
-                if ui.button("100%").on_hover_text("重置缩放 (Ctrl+0)").clicked() {
-                    self.zoom = 1.0;
-                }
-                if ui.button("适应宽度").clicked() {
-                    if let Some(doc) = self.doc.as_ref() {
-                        if let Ok((w_mm, _)) = doc.page_size_mm(self.current_page) {
-                            let avail_w = ctx.screen_rect().width()
-                                - if self.show_sidebar { 270.0 } else { 40.0 };
-                            let base_px = (w_mm as f32 / 25.4) * 96.0;
-                            if base_px > 1.0 {
-                                self.zoom = ((avail_w - 32.0) / base_px).clamp(0.25, 4.0);
+                    // Page navigation
+                    let page_count = self.doc.as_ref().map(|d| d.page_count()).unwrap_or(0);
+                    let has_doc = page_count > 0;
+
+                    if icon_button(
+                        ui,
+                        Icon::ChevronLeft,
+                        false,
+                        has_doc && self.current_page > 0,
+                        "上一页 (PageUp)",
+                    )
+                    .clicked()
+                    {
+                        self.goto_page(self.current_page.saturating_sub(1));
+                    }
+
+                    let te = ui.add_enabled(
+                        has_doc,
+                        egui::TextEdit::singleline(&mut self.page_input)
+                            .desired_width(36.0)
+                            .horizontal_align(egui::Align::Center),
+                    );
+                    if te.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        if let Ok(p) = self.page_input.trim().parse::<usize>() {
+                            if p >= 1 {
+                                self.goto_page(p - 1);
                             }
                         }
                     }
-                }
-                if ui.button("↻ 旋转").on_hover_text("顺时针旋转 90°").clicked() {
-                    self.rotation_quads = (self.rotation_quads + 1) % 4;
-                }
+                    ui.label(RichText::new(format!("/ {page_count}")).small().weak());
 
-                ui.separator();
-
-                ui.selectable_value(&mut self.view_mode, ViewMode::Single, "单页");
-                ui.selectable_value(&mut self.view_mode, ViewMode::Continuous, "连续");
-
-                ui.separator();
-
-                if ui
-                    .selectable_label(self.show_findbar, "🔍 查找")
-                    .on_hover_text("查找文字 (Ctrl+F)")
+                    if icon_button(
+                        ui,
+                        Icon::ChevronRight,
+                        false,
+                        has_doc && self.current_page + 1 < page_count,
+                        "下一页 (PageDown)",
+                    )
                     .clicked()
-                {
-                    self.show_findbar = !self.show_findbar;
-                }
+                    {
+                        self.goto_page(self.current_page + 1);
+                    }
 
-                if ui
-                    .add_enabled(has_doc, egui::Button::new("导出本页PNG"))
-                    .clicked()
-                {
-                    self.export_current_page_png();
-                }
-                if ui
-                    .add_enabled(has_doc, egui::Button::new("全部导出PNG"))
-                    .clicked()
-                {
-                    self.export_all_pages_png();
-                }
+                    ui.separator();
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .button(if self.dark_mode { "☀ 浅色" } else { "🌙 深色" })
+                    // Zoom & View
+                    if icon_button(ui, Icon::Minus, false, has_doc, "缩小 (Ctrl+-)").clicked() {
+                        self.zoom = (self.zoom / 1.15).max(0.25);
+                    }
+                    let zoom_resp = ui.add_enabled(
+                        has_doc,
+                        egui::Button::new(format!("{:.0}%", self.zoom * 100.0)).frame(false),
+                    );
+                    if zoom_resp.on_hover_text("点击重置为 100% (Ctrl+0)").clicked() {
+                        self.zoom = 1.0;
+                    }
+                    if icon_button(ui, Icon::Plus, false, has_doc, "放大 (Ctrl++)").clicked() {
+                        self.zoom = (self.zoom * 1.15).min(4.0);
+                    }
+                    if icon_button(ui, Icon::FitWidth, false, has_doc, "适应宽度").clicked() {
+                        if let Some(doc) = self.doc.as_ref() {
+                            if let Ok((w_mm, _)) = doc.page_size_mm(self.current_page) {
+                                let avail_w = ctx.screen_rect().width()
+                                    - if self.show_sidebar { 264.0 } else { 40.0 };
+                                let base_px = (w_mm as f32 / 25.4) * 96.0;
+                                if base_px > 1.0 {
+                                    self.zoom = ((avail_w - 36.0) / base_px).clamp(0.25, 4.0);
+                                }
+                            }
+                        }
+                    }
+                    if icon_button(ui, Icon::RotateCw, false, has_doc, "顺时针旋转 90°").clicked() {
+                        self.rotation_quads = (self.rotation_quads + 1) % 4;
+                    }
+
+                    let mode_icon = match self.view_mode {
+                        ViewMode::Single => Icon::SinglePage,
+                        ViewMode::Continuous => Icon::Continuous,
+                    };
+                    let mode_tip = match self.view_mode {
+                        ViewMode::Single => "当前：单页模式（点击切换为连续滚动）",
+                        ViewMode::Continuous => "当前：连续滚动（点击切换为单页模式）",
+                    };
+                    if icon_button(ui, mode_icon, self.view_mode == ViewMode::Continuous, has_doc, mode_tip)
                         .clicked()
                     {
-                        self.dark_mode = !self.dark_mode;
+                        self.view_mode = match self.view_mode {
+                            ViewMode::Single => ViewMode::Continuous,
+                            ViewMode::Continuous => ViewMode::Single,
+                        };
                     }
+
+                    // Right-aligned group: Find, Export (PDF/PNG), Signatures, Info, Theme
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+
+                        let theme_icon = if self.dark_mode { Icon::Sun } else { Icon::Moon };
+                        let theme_tip = if self.dark_mode { "切换到浅色主题" } else { "切换到深色主题" };
+                        if icon_button(ui, theme_icon, false, true, theme_tip).clicked() {
+                            self.dark_mode = !self.dark_mode;
+                        }
+
+                        if icon_text_button(ui, Icon::Info, "信息", self.show_info_dialog, has_doc, None)
+                            .on_hover_text("文档信息与解析警告")
+                            .clicked()
+                        {
+                            self.show_info_dialog = !self.show_info_dialog;
+                        }
+
+                        let sig_badge = self.doc.as_ref().and_then(|d| {
+                            if d.signatures.is_empty() {
+                                None
+                            } else if d.signatures.iter().all(|s| s.overall_valid) {
+                                Some(Color32::from_rgb(22, 163, 74))
+                            } else {
+                                Some(Color32::from_rgb(217, 119, 6))
+                            }
+                        });
+                        if icon_text_button(
+                            ui,
+                            Icon::ShieldCheck,
+                            "签章",
+                            self.show_signatures_dialog,
+                            has_doc,
+                            sig_badge,
+                        )
+                        .on_hover_text("电子签章与摘要校验")
+                        .clicked()
+                        {
+                            self.show_signatures_dialog = !self.show_signatures_dialog;
+                        }
+
+                        let export_resp = icon_text_button(
+                            ui,
+                            Icon::Export,
+                            "导出 ▾",
+                            self.show_export_menu,
+                            has_doc,
+                            None,
+                        )
+                        .on_hover_text("另存为 PDF 或导出 PNG 图片");
+                        let export_id = ui.make_persistent_id("export_popup");
+                        if export_resp.clicked() {
+                            ui.memory_mut(|m| m.toggle_popup(export_id));
+                        }
+                        self.show_export_menu = ui.memory(|m| m.is_popup_open(export_id));
+                        egui::popup::popup_below_widget(
+                            ui,
+                            export_id,
+                            &export_resp,
+                            egui::PopupCloseBehavior::CloseOnClick,
+                            |ui| {
+                                ui.set_min_width(156.0);
+                                if ui.button("另存为 PDF... (Ctrl+S)").clicked() {
+                                    self.export_pdf();
+                                }
+                                ui.separator();
+                                if ui.button("导出当前页 PNG...").clicked() {
+                                    self.export_current_page_png();
+                                }
+                                if ui.button("批量导出全部 PNG...").clicked() {
+                                    self.export_all_pages_png();
+                                }
+                            },
+                        );
+
+                        if icon_button(ui, Icon::Search, self.show_findbar, has_doc, "查找文字 (Ctrl+F)")
+                            .clicked()
+                        {
+                            self.show_findbar = !self.show_findbar;
+                        }
+                    });
                 });
             });
-            ui.add_space(3.0);
-        });
     }
 
     fn render_findbar(&mut self, ctx: &egui::Context) {
         if !self.show_findbar {
             return;
         }
-        egui::TopBottomPanel::top("findbar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("查找:");
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut self.search_query)
-                        .hint_text("输入关键字后回车...")
-                        .desired_width(220.0),
-                );
-                if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                    self.run_search();
-                }
-                if ui.button("搜索").clicked() {
-                    self.run_search();
-                }
-                if !self.search_hits.is_empty() {
-                    if ui.button("上一个").clicked() {
-                        if self.active_hit == 0 {
-                            self.active_hit = self.search_hits.len() - 1;
+        egui::TopBottomPanel::top("findbar")
+            .frame(
+                egui::Frame::NONE
+                    .fill(ctx.style().visuals.faint_bg_color)
+                    .inner_margin(egui::Margin::symmetric(10, 5))
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        if self.dark_mode {
+                            Color32::from_gray(52)
                         } else {
-                            self.active_hit -= 1;
+                            Color32::from_rgb(224, 228, 234)
+                        },
+                    )),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let ic_rect = ui.allocate_exact_size(Vec2::splat(15.0), Sense::hover()).0;
+                    paint_icon(ui.painter(), ic_rect, Icon::Search, ui.visuals().weak_text_color());
+
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.search_query)
+                            .hint_text("输入关键字回车查找...")
+                            .desired_width(220.0),
+                    );
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        self.run_search();
+                    }
+                    if ui.button("查找").clicked() {
+                        self.run_search();
+                    }
+                    if !self.search_hits.is_empty() {
+                        if icon_button(ui, Icon::ChevronLeft, false, true, "上一处").clicked() {
+                            if self.active_hit == 0 {
+                                self.active_hit = self.search_hits.len() - 1;
+                            } else {
+                                self.active_hit -= 1;
+                            }
+                            let p = self.search_hits[self.active_hit].page_index;
+                            self.goto_page(p);
                         }
-                        let p = self.search_hits[self.active_hit].page_index;
-                        self.goto_page(p);
+                        if icon_button(ui, Icon::ChevronRight, false, true, "下一处").clicked() {
+                            self.active_hit = (self.active_hit + 1) % self.search_hits.len();
+                            let p = self.search_hits[self.active_hit].page_index;
+                            self.goto_page(p);
+                        }
+                        ui.label(
+                            RichText::new(format!("{} / {}", self.active_hit + 1, self.search_hits.len()))
+                                .small()
+                                .weak(),
+                        );
                     }
-                    if ui.button("下一个").clicked() {
-                        self.active_hit = (self.active_hit + 1) % self.search_hits.len();
-                        let p = self.search_hits[self.active_hit].page_index;
-                        self.goto_page(p);
-                    }
-                    ui.label(format!("{}/{}", self.active_hit + 1, self.search_hits.len()));
-                }
-                if ui.button("✕").clicked() {
-                    self.show_findbar = false;
-                }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if icon_button(ui, Icon::Close, false, true, "关闭查找栏").clicked() {
+                            self.show_findbar = false;
+                        }
+                    });
+                });
             });
-        });
     }
 
     fn render_sidebar(&mut self, ctx: &egui::Context) {
         if !self.show_sidebar {
             return;
         }
+        let border_col = if self.dark_mode {
+            Color32::from_gray(52)
+        } else {
+            Color32::from_rgb(224, 228, 234)
+        };
         egui::SidePanel::left("sidebar")
             .resizable(true)
-            .default_width(240.0)
-            .min_width(180.0)
+            .default_width(236.0)
+            .min_width(204.0)
+            .max_width(360.0)
+            .frame(
+                egui::Frame::NONE
+                    .fill(ctx.style().visuals.panel_fill)
+                    .stroke(Stroke::new(1.0_f32, border_col))
+                    .inner_margin(egui::Margin::symmetric(6, 6)),
+            )
             .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut self.sidebar_tab, SidebarTab::Thumbnails, "缩略图");
-                    ui.selectable_value(&mut self.sidebar_tab, SidebarTab::Outline, "大纲");
-                    ui.selectable_value(&mut self.sidebar_tab, SidebarTab::Layers, "图层");
-                    ui.selectable_value(&mut self.sidebar_tab, SidebarTab::Signatures, "签章");
-                    ui.selectable_value(&mut self.sidebar_tab, SidebarTab::Attachments, "附件");
-                    ui.selectable_value(&mut self.sidebar_tab, SidebarTab::Info, "信息");
+                // Single-row 4 equal-width segmented tabs with vector icons
+                let tabs = [
+                    (SidebarTab::Thumbnails, Icon::Thumbnails, "缩略图"),
+                    (SidebarTab::Outline, Icon::Outline, "大纲"),
+                    (SidebarTab::Layers, Icon::Layers, "图层"),
+                    (SidebarTab::Attachments, Icon::Attachment, "附件"),
+                ];
+                let avail_w = ui.available_width();
+                let tab_w = (avail_w - 6.0) / 4.0;
+                let tab_h = 44.0;
+
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (tab, icon, label) in tabs {
+                        let active = self.sidebar_tab == tab;
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, tab_h), Sense::click());
+                        if active {
+                            ui.painter()
+                                .rect_filled(rect, CornerRadius::same(6), ACCENT.gamma_multiply(0.14));
+                            ui.painter().rect_stroke(
+                                rect,
+                                CornerRadius::same(6),
+                                Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.35)),
+                                egui::StrokeKind::Inside,
+                            );
+                        } else if resp.hovered() {
+                            ui.painter().rect_filled(
+                                rect,
+                                CornerRadius::same(6),
+                                ui.visuals().widgets.hovered.bg_fill,
+                            );
+                        }
+                        let col = if active { ACCENT } else { ui.visuals().text_color() };
+                        let ic_rect = Rect::from_center_size(
+                            Pos2::new(rect.center().x, rect.top() + 14.0),
+                            Vec2::splat(15.0),
+                        );
+                        paint_icon(ui.painter(), ic_rect, icon, col);
+                        let galley = ui.painter().layout_no_wrap(
+                            label.to_owned(),
+                            egui::FontId::proportional(11.5),
+                            col,
+                        );
+                        ui.painter().galley(
+                            Pos2::new(rect.center().x - galley.size().x * 0.5, rect.bottom() - 16.0),
+                            galley,
+                            col,
+                        );
+                        if resp.clicked() {
+                            self.sidebar_tab = tab;
+                        }
+                    }
                 });
+
+                ui.add_space(4.0);
                 ui.separator();
+                ui.add_space(4.0);
 
                 egui::ScrollArea::vertical().show(ui, |ui| match self.sidebar_tab {
                     SidebarTab::Thumbnails => self.ui_thumbnails(ui, ctx),
                     SidebarTab::Outline => self.ui_outline(ui),
                     SidebarTab::Layers => self.ui_layers(ui),
-                    SidebarTab::Signatures => self.ui_signatures(ui),
                     SidebarTab::Attachments => self.ui_attachments(ui),
-                    SidebarTab::Info => self.ui_info(ui),
                 });
             });
     }
@@ -510,37 +744,47 @@ impl OfdViewerApp {
     fn ui_thumbnails(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let count = self.doc.as_ref().map(|d| d.page_count()).unwrap_or(0);
         if count == 0 {
-            ui.weak("暂无页面");
+            ui.centered_and_justified(|ui| {
+                ui.weak("暂无页面");
+            });
             return;
         }
         for i in 0..count {
             let is_active = i == self.current_page;
             let frame_stroke = if is_active {
-                Stroke::new(2.0_f32, Color32::from_rgb(37, 99, 235))
+                Stroke::new(2.0_f32, ACCENT)
             } else {
-                Stroke::new(1.0_f32, Color32::from_gray(160))
+                Stroke::new(1.0_f32, Color32::from_gray(180))
             };
             ui.vertical_centered(|ui| {
                 if let Some(tex) = self.get_or_render_thumb_tex(ctx, i) {
                     let size = tex.size_vec2();
-                    let scale = (150.0 / size.x.max(1.0)).min(1.0);
+                    let max_w = (ui.available_width() - 28.0).clamp(90.0, 175.0);
+                    let scale = (max_w / size.x.max(1.0)).min(1.0);
                     let display = size * scale;
                     let (rect, resp) = ui.allocate_exact_size(display, Sense::click());
+                    ui.painter().rect_filled(
+                        rect.translate(Vec2::new(1.5, 1.5)),
+                        CornerRadius::same(2),
+                        Color32::from_black_alpha(30),
+                    );
                     ui.painter().image(
                         tex.id(),
                         rect,
                         Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                         Color32::WHITE,
                     );
-                    ui.painter().rect_stroke(rect, 2.0, frame_stroke, egui::StrokeKind::Outside);
+                    ui.painter()
+                        .rect_stroke(rect, CornerRadius::same(2), frame_stroke, egui::StrokeKind::Outside);
                     if resp.clicked() {
                         self.goto_page(i);
                     }
                 }
+                let lbl = format!("第 {} 页", i + 1);
                 ui.label(if is_active {
-                    RichText::new(format!("第 {} 页", i + 1)).strong()
+                    RichText::new(lbl).small().strong().color(ACCENT)
                 } else {
-                    RichText::new(format!("第 {} 页", i + 1))
+                    RichText::new(lbl).small().weak()
                 });
                 ui.add_space(6.0);
             });
@@ -560,14 +804,15 @@ impl OfdViewerApp {
         }
         let mut jump_to: Option<usize> = None;
         if !outlines.is_empty() {
-            ui.label(RichText::new("文档大纲").strong());
+            ui.label(RichText::new("文档大纲").small().strong());
+            ui.add_space(2.0);
             for item in &outlines {
                 render_outline_node(ui, item, &mut jump_to);
             }
         }
         if !bookmarks.is_empty() {
             ui.add_space(8.0);
-            ui.label(RichText::new("书签").strong());
+            ui.label(RichText::new("书签").small().strong());
             for bm in &bookmarks {
                 if ui.link(&bm.name).clicked() {
                     if let Some(p) = bm.page_index {
@@ -582,6 +827,8 @@ impl OfdViewerApp {
     }
 
     fn ui_layers(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("显示图层").small().strong());
+        ui.add_space(4.0);
         let mut changed = false;
         changed |= ui.checkbox(&mut self.visibility.show_templates, "模板层 (Template)").changed();
         changed |= ui.checkbox(&mut self.visibility.show_background, "背景层 (Background)").changed();
@@ -591,46 +838,6 @@ impl OfdViewerApp {
         changed |= ui.checkbox(&mut self.visibility.show_stamps, "电子签章层 (Stamps)").changed();
         if changed {
             self.invalidate_renders();
-        }
-    }
-
-    fn ui_signatures(&mut self, ui: &mut egui::Ui) {
-        let Some(doc) = self.doc.as_ref() else {
-            ui.weak("未打开文档");
-            return;
-        };
-        if doc.signatures.is_empty() {
-            ui.weak("该文档不含电子签章。");
-            return;
-        }
-        for sig in &doc.signatures {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                let badge = if sig.overall_valid {
-                    RichText::new("✔ 摘要校验通过").color(Color32::from_rgb(22, 163, 74)).strong()
-                } else {
-                    RichText::new("⚠ 摘要校验未通过/不完整").color(Color32::from_rgb(217, 119, 6)).strong()
-                };
-                ui.label(RichText::new(format!("签章 #{}", sig.id)).strong());
-                ui.label(badge);
-                if !sig.provider_name.is_empty() {
-                    ui.label(format!("提供商: {}", sig.provider_name));
-                }
-                if !sig.sign_date.is_empty() {
-                    ui.label(format!("签署时间: {}", sig.sign_date));
-                }
-                if !sig.sign_method.is_empty() {
-                    ui.label(format!("签名算法: {}", sig.sign_method));
-                }
-                ui.label(format!("引用文件: {} 项", sig.references.len()));
-                for r in &sig.references {
-                    let color = match r.status {
-                        ReferenceStatus::Valid => Color32::from_rgb(22, 163, 74),
-                        _ => Color32::from_rgb(220, 38, 38),
-                    };
-                    ui.label(RichText::new(format!("  • [{}] {}", r.algorithm, r.file_ref)).small().color(color));
-                }
-            });
-            ui.add_space(6.0);
         }
     }
 
@@ -653,10 +860,9 @@ impl OfdViewerApp {
                             .set_file_name(&att.name)
                             .save_file()
                         {
-                            if let Err(e) = std::fs::write(&save_path, bytes) {
-                                self.error_banner = Some(format!("保存附件失败: {e}"));
-                            } else {
-                                self.status_message = format!("已保存附件至 {}", save_path.display());
+                            match std::fs::write(&save_path, bytes) {
+                                Ok(()) => self.status_message = format!("已保存附件: {}", save_path.display()),
+                                Err(e) => self.error_banner = Some(format!("保存附件失败: {e}")),
                             }
                         }
                     }
@@ -665,49 +871,159 @@ impl OfdViewerApp {
         }
     }
 
-    fn ui_info(&mut self, ui: &mut egui::Ui) {
-        let Some(doc) = self.doc.as_ref() else {
-            ui.weak("未打开文档");
-            return;
-        };
-        let info = doc.doc_info();
-        ui.label(format!("文件名: {}", doc.file_name));
-        ui.label(format!("总页数: {}", doc.page_count()));
-        if let Ok((w, h)) = doc.page_size_mm(self.current_page) {
-            ui.label(format!("当前页尺寸: {:.1} × {:.1} mm", w, h));
+    fn render_dialogs(&mut self, ctx: &egui::Context) {
+        // Signatures modal window
+        if self.show_signatures_dialog {
+            let mut open = self.show_signatures_dialog;
+            egui::Window::new("电子签章与摘要校验")
+                .open(&mut open)
+                .resizable(true)
+                .default_width(420.0)
+                .default_height(360.0)
+                .show(ctx, |ui| {
+                    let Some(doc) = self.doc.as_ref() else {
+                        ui.weak("未打开文档");
+                        return;
+                    };
+                    if doc.signatures.is_empty() {
+                        ui.weak("当前文档不含电子签章或数字签名。");
+                        return;
+                    }
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for sig in &doc.signatures {
+                            egui::Frame::group(ui.style()).show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(format!("签章 #{}", sig.id)).strong());
+                                    if sig.overall_valid {
+                                        ui.label(
+                                            RichText::new("摘要校验通过")
+                                                .small()
+                                                .color(Color32::from_rgb(22, 163, 74))
+                                                .strong(),
+                                        );
+                                    } else {
+                                        ui.label(
+                                            RichText::new("校验未通过 / 不完整")
+                                                .small()
+                                                .color(Color32::from_rgb(217, 119, 6))
+                                                .strong(),
+                                        );
+                                    }
+                                });
+                                if !sig.provider_name.is_empty() {
+                                    ui.label(format!("提供商: {}", sig.provider_name));
+                                }
+                                if !sig.sign_date.is_empty() {
+                                    ui.label(format!("签署时间: {}", sig.sign_date));
+                                }
+                                if !sig.sign_method.is_empty() {
+                                    ui.label(format!("签名算法: {}", sig.sign_method));
+                                }
+                                ui.add_space(4.0);
+                                ui.label(RichText::new(format!("引用文件 ({} 项):", sig.references.len())).small().weak());
+                                for r in &sig.references {
+                                    let (tag, col) = match r.status {
+                                        ReferenceStatus::Valid => ("OK", Color32::from_rgb(22, 163, 74)),
+                                        ReferenceStatus::Mismatch => ("不匹配", Color32::from_rgb(220, 38, 38)),
+                                        ReferenceStatus::MissingFile => ("缺失", Color32::from_rgb(217, 119, 6)),
+                                        ReferenceStatus::UnsupportedAlgorithm => ("不支持算法", Color32::from_rgb(107, 114, 128)),
+                                    };
+                                    ui.label(
+                                        RichText::new(format!("  [{tag}] ({}) {}", r.algorithm, r.file_ref))
+                                            .small()
+                                            .color(col),
+                                    );
+                                }
+                            });
+                            ui.add_space(6.0);
+                        }
+                    });
+                });
+            self.show_signatures_dialog = open;
         }
-        if !info.title.is_empty() {
-            ui.label(format!("标题: {}", info.title));
-        }
-        if !info.author.is_empty() {
-            ui.label(format!("作者: {}", info.author));
-        }
-        if !info.creator.is_empty() {
-            ui.label(format!("创建工具: {} {}", info.creator, info.creator_version));
-        }
-        if !info.creation_date.is_empty() {
-            ui.label(format!("创建时间: {}", info.creation_date));
-        }
-        if !info.mod_date.is_empty() {
-            ui.label(format!("修改时间: {}", info.mod_date));
-        }
-        ui.separator();
-        ui.label(format!("加密状态: {}", doc.encryption.detail));
-        let warnings = doc.warnings();
-        if !warnings.is_empty() {
-            ui.separator();
-            ui.label(RichText::new(format!("解析警告 ({}):", warnings.len())).color(Color32::from_rgb(217, 119, 6)));
-            for w in warnings.iter().take(20) {
-                ui.label(RichText::new(format!("• [{}] {}", w.code, w.message)).small());
-            }
+
+        // Info modal window
+        if self.show_info_dialog {
+            let mut open = self.show_info_dialog;
+            egui::Window::new("文档信息")
+                .open(&mut open)
+                .resizable(true)
+                .default_width(380.0)
+                .show(ctx, |ui| {
+                    let Some(doc) = self.doc.as_ref() else {
+                        ui.weak("未打开文档");
+                        return;
+                    };
+                    let info = doc.doc_info();
+                    egui::Grid::new("doc_info_grid")
+                        .num_columns(2)
+                        .spacing([12.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.weak("文件名");
+                            ui.label(&doc.file_name);
+                            ui.end_row();
+                            ui.weak("总页数");
+                            ui.label(format!("{} 页", doc.page_count()));
+                            ui.end_row();
+                            if let Ok((w, h)) = doc.page_size_mm(self.current_page) {
+                                ui.weak("当前页尺寸");
+                                ui.label(format!("{w:.1} × {h:.1} mm"));
+                                ui.end_row();
+                            }
+                            if !info.title.is_empty() {
+                                ui.weak("标题");
+                                ui.label(&info.title);
+                                ui.end_row();
+                            }
+                            if !info.author.is_empty() {
+                                ui.weak("作者");
+                                ui.label(&info.author);
+                                ui.end_row();
+                            }
+                            if !info.creator.is_empty() {
+                                ui.weak("创建工具");
+                                ui.label(format!("{} {}", info.creator, info.creator_version));
+                                ui.end_row();
+                            }
+                            if !info.creation_date.is_empty() {
+                                ui.weak("创建时间");
+                                ui.label(&info.creation_date);
+                                ui.end_row();
+                            }
+                            if !info.mod_date.is_empty() {
+                                ui.weak("修改时间");
+                                ui.label(&info.mod_date);
+                                ui.end_row();
+                            }
+                            ui.weak("加密状态");
+                            ui.label(&doc.encryption.detail);
+                            ui.end_row();
+                        });
+
+                    let warnings = doc.warnings();
+                    if !warnings.is_empty() {
+                        ui.separator();
+                        ui.label(
+                            RichText::new(format!("解析警告 ({}):", warnings.len()))
+                                .small()
+                                .color(Color32::from_rgb(217, 119, 6)),
+                        );
+                        egui::ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
+                            for w in warnings {
+                                ui.label(RichText::new(format!("• [{}] {}", w.code, w.message)).small());
+                            }
+                        });
+                    }
+                });
+            self.show_info_dialog = open;
         }
     }
 
     fn render_viewport(&mut self, ctx: &egui::Context) {
         let bg = if self.dark_mode {
-            Color32::from_rgb(30, 32, 36)
+            Color32::from_rgb(24, 26, 30)
         } else {
-            Color32::from_rgb(228, 231, 236)
+            Color32::from_rgb(230, 233, 238)
         };
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(bg))
@@ -715,13 +1031,15 @@ impl OfdViewerApp {
                 if let Some(err) = self.error_banner.clone() {
                     egui::Frame::NONE
                         .fill(Color32::from_rgb(254, 226, 226))
-                        .inner_margin(8.0)
+                        .inner_margin(egui::Margin::symmetric(10, 6))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.colored_label(Color32::from_rgb(153, 27, 27), err);
-                                if ui.small_button("关闭").clicked() {
-                                    self.error_banner = None;
-                                }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if icon_button(ui, Icon::Close, false, true, "关闭提示").clicked() {
+                                        self.error_banner = None;
+                                    }
+                                });
                             });
                         });
                 }
@@ -729,14 +1047,25 @@ impl OfdViewerApp {
                 let Some(page_count) = self.doc.as_ref().map(|d| d.page_count()) else {
                     ui.centered_and_justified(|ui| {
                         ui.vertical_centered(|ui| {
-                            ui.add_space(ui.available_height() * 0.35);
-                            ui.heading("OFDRW-Viewer (Rust Windows 原生版)");
-                            ui.add_space(8.0);
-                            ui.label("拖拽 .ofd 文件至此窗口，或点击上方「打开」按钮浏览文档。");
-                            ui.add_space(12.0);
-                            if ui.button("📂 打开 OFD 文件").clicked() {
+                            let top_pad = (ui.available_height() * 0.24).max(32.0);
+                            ui.add_space(top_pad);
+                            if let Some(ref logo) = self.logo_texture {
+                                ui.image(egui::load::SizedTexture::new(logo.id(), Vec2::splat(76.0)));
+                                ui.add_space(12.0);
+                            }
+                            ui.heading("OFDRW-Viewer");
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Windows 原生 OFD 版式文档阅读器 · 支持另存为 PDF").weak());
+                            ui.add_space(16.0);
+                            let btn = egui::Button::new(RichText::new("  打开 OFD 文件  ").color(Color32::WHITE))
+                                .fill(ACCENT)
+                                .corner_radius(CornerRadius::same(6))
+                                .min_size(Vec2::new(150.0, 34.0));
+                            if ui.add(btn).clicked() {
                                 self.open_file_dialog();
                             }
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("也可以直接拖拽 .ofd 文件至此窗口").small().weak());
                         });
                     });
                     return;
@@ -747,7 +1076,7 @@ impl OfdViewerApp {
 
                 egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
                     ui.vertical_centered(|ui| {
-                        ui.add_space(16.0);
+                        ui.add_space(14.0);
                         match self.view_mode {
                             ViewMode::Single => {
                                 self.draw_page_card(ui, ctx, self.current_page, base_dpi, render_dpi);
@@ -755,11 +1084,11 @@ impl OfdViewerApp {
                             ViewMode::Continuous => {
                                 for i in 0..page_count {
                                     self.draw_page_card(ui, ctx, i, base_dpi, render_dpi);
-                                    ui.add_space(14.0);
+                                    ui.add_space(12.0);
                                 }
                             }
                         }
-                        ui.add_space(24.0);
+                        ui.add_space(20.0);
                     });
                 });
             });
@@ -786,11 +1115,10 @@ impl OfdViewerApp {
 
         let (rect, _) = ui.allocate_exact_size(draw_size, Sense::hover());
 
-        // Subtle drop shadow
-        let shadow = rect.translate(Vec2::new(3.0, 3.0));
+        let shadow = rect.translate(Vec2::new(2.5, 2.5));
         ui.painter()
-            .rect_filled(shadow, 2.0, Color32::from_black_alpha(45));
-        ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
+            .rect_filled(shadow, CornerRadius::same(2), Color32::from_black_alpha(38));
+        ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::WHITE);
 
         if let Some(tex) = self.get_or_render_page_tex(ctx, page_index, render_dpi) {
             let mut mesh = egui::Mesh::with_texture(tex.id());
@@ -819,7 +1147,6 @@ impl OfdViewerApp {
             ui.painter().add(mesh);
         }
 
-        // Draw search hit highlights on page (unrotated view)
         if self.rotation_quads == 0 && !self.search_hits.is_empty() {
             for (idx, hit) in self.search_hits.iter().enumerate() {
                 if hit.page_index != page_index {
@@ -831,45 +1158,55 @@ impl OfdViewerApp {
                 let hh = (hit.bounds.h as f32 * scale).max(12.0);
                 let hrect = Rect::from_min_size(Pos2::new(hx, hy), Vec2::new(hw, hh));
                 let fill = if idx == self.active_hit {
-                    Color32::from_rgba_unmultiplied(245, 158, 11, 110)
+                    Color32::from_rgba_unmultiplied(245, 158, 11, 115)
                 } else {
-                    Color32::from_rgba_unmultiplied(253, 224, 71, 80)
+                    Color32::from_rgba_unmultiplied(253, 224, 71, 85)
                 };
-                ui.painter().rect_filled(hrect, 2.0, fill);
+                ui.painter().rect_filled(hrect, CornerRadius::same(2), fill);
             }
         }
     }
 
     fn render_statusbar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("statusbar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(&self.status_message).small());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(doc) = self.doc.as_ref() {
-                        if let Ok((w, h)) = doc.page_size_mm(self.current_page) {
-                            ui.label(RichText::new(format!("{:.1} × {:.1} mm", w, h)).small());
+        egui::TopBottomPanel::bottom("statusbar")
+            .frame(
+                egui::Frame::NONE
+                    .fill(ctx.style().visuals.panel_fill)
+                    .inner_margin(egui::Margin::symmetric(10, 4))
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        if self.dark_mode {
+                            Color32::from_gray(52)
+                        } else {
+                            Color32::from_rgb(224, 228, 234)
+                        },
+                    )),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&self.status_message).small().weak());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some(doc) = self.doc.as_ref() {
+                            if let Ok((w, h)) = doc.page_size_mm(self.current_page) {
+                                ui.label(RichText::new(format!("{w:.1} × {h:.1} mm")).small().weak());
+                            }
                         }
-                    }
+                    });
                 });
             });
-        });
     }
 }
 
 impl eframe::App for OfdViewerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        ctx.set_visuals(if self.dark_mode {
-            egui::Visuals::dark()
-        } else {
-            egui::Visuals::light()
-        });
-
+        self.apply_theme(ctx);
         self.handle_shortcuts(ctx);
         self.render_toolbar(ctx);
         self.render_findbar(ctx);
         self.render_sidebar(ctx);
         self.render_statusbar(ctx);
         self.render_viewport(ctx);
+        self.render_dialogs(ctx);
     }
 }
 
@@ -894,6 +1231,23 @@ fn render_outline_node(ui: &mut egui::Ui, item: &OutlineItem, jump_to: &mut Opti
                 }
             });
     }
+}
+
+fn load_window_icon() -> Option<IconData> {
+    let img = image::load_from_memory(APP_ICON_PNG).ok()?.to_rgba8();
+    let (width, height) = img.dimensions();
+    Some(IconData {
+        rgba: img.into_raw(),
+        width,
+        height,
+    })
+}
+
+fn load_logo_texture(ctx: &egui::Context) -> Option<TextureHandle> {
+    let img = image::load_from_memory(APP_ICON_PNG).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    let color_img = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
+    Some(ctx.load_texture("app_logo", color_img, TextureOptions::LINEAR))
 }
 
 fn install_cjk_fonts(ctx: &egui::Context) {
@@ -937,12 +1291,16 @@ fn install_cjk_fonts(ctx: &egui::Context) {
 
 fn main() -> eframe::Result<()> {
     let initial_file = std::env::args().nth(1).map(PathBuf::from);
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("OFDRW-Viewer — OFD 阅读器")
+        .with_inner_size([1020.0, 640.0])
+        .with_min_inner_size([680.0, 460.0])
+        .with_drag_and_drop(true);
+    if let Some(icon) = load_window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("OFDRW-Viewer — Windows 原生 OFD 阅读器 (Rust)")
-            .with_inner_size([1240.0, 860.0])
-            .with_min_inner_size([640.0, 480.0])
-            .with_drag_and_drop(true),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
