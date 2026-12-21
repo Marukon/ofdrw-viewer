@@ -1,0 +1,16 @@
+[package]
+name = "ofdrw-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "WebAssembly (wasm-bindgen) bindings for ofdrw-engine and ofdrw-crypto"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+js-sys = "0.3"
+ofdrw-engine = { path = "../ofdrw-engine" }
+serde_json.workspace = true
+wasm-bindgen = "0.2"

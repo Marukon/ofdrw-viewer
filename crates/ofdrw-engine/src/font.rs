@@ -2,6 +2,7 @@
 //! Loads embedded OFD fonts first, then falls back to OS fonts (Windows `C:\Windows\Fonts`, Linux `/usr/share/fonts`).
 
 use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -172,11 +173,41 @@ impl FontManager {
     }
 }
 
-/// Discover OS CJK and Latin fallback fonts (cached globally once).
+/// Global extra fallback fonts registered at runtime (e.g. fetched in WASM browsers).
+fn extra_fallback_fonts() -> &'static std::sync::RwLock<Vec<FontData>> {
+    static EXTRA: OnceLock<std::sync::RwLock<Vec<FontData>>> = OnceLock::new();
+    EXTRA.get_or_init(|| std::sync::RwLock::new(Vec::new()))
+}
+
+/// Register a TTF/OTF/TTC font buffer as a global fallback font (used by WASM web builds).
+/// Returns `true` if `ttf-parser` successfully validated the font data.
+pub fn register_fallback_font_bytes(bytes: Vec<u8>) -> bool {
+    if Face::parse(&bytes, 0).is_err() {
+        return false;
+    }
+    if let Ok(mut guard) = extra_fallback_fonts().write() {
+        guard.push(FontData {
+            bytes: Arc::new(bytes),
+            face_index: 0,
+            is_embedded: false,
+        });
+        return true;
+    }
+    false
+}
+
+/// Discover OS CJK and Latin fallback fonts (cached globally once), plus any fonts
+/// registered at runtime via [`register_fallback_font_bytes`].
 pub fn system_fallback_fonts() -> Vec<FontData> {
-    static CACHE: OnceLock<Vec<FontData>> = OnceLock::new();
-    CACHE
-        .get_or_init(|| {
+    let mut out = Vec::new();
+    if let Ok(extra) = extra_fallback_fonts().read() {
+        out.extend(extra.iter().cloned());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static CACHE: OnceLock<Vec<FontData>> = OnceLock::new();
+        let os_fonts = CACHE.get_or_init(|| {
             let candidates: Vec<&str> = if cfg!(target_os = "windows") {
                 vec![
                     r"C:\Windows\Fonts\simsun.ttc",
@@ -200,12 +231,12 @@ pub fn system_fallback_fonts() -> Vec<FontData> {
                 ]
             };
 
-            let mut out = Vec::new();
+            let mut list = Vec::new();
             for path_str in candidates {
                 let path = PathBuf::from(path_str);
                 if let Ok(bytes) = std::fs::read(&path) {
                     if Face::parse(&bytes, 0).is_ok() {
-                        out.push(FontData {
+                        list.push(FontData {
                             bytes: Arc::new(bytes),
                             face_index: 0,
                             is_embedded: false,
@@ -213,7 +244,10 @@ pub fn system_fallback_fonts() -> Vec<FontData> {
                     }
                 }
             }
-            out
-        })
-        .clone()
+            list
+        });
+        out.extend(os_fonts.iter().cloned());
+    }
+
+    out
 }

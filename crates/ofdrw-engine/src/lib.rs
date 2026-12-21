@@ -14,6 +14,7 @@ pub mod xml_utils;
 
 pub use document::{OfdDocument, RenderedPage};
 pub use error::{OfdError, OfdWarning, Result};
+pub use font::register_fallback_font_bytes;
 pub use pdf::export_document_to_pdf;
 pub use model::{
     AttachmentItem, BookmarkItem, Box2D, DocInfo, LayerKind, LayerVisibility, Matrix2D,

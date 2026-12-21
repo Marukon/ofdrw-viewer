@@ -1,6 +1,7 @@
 //! High-level `OfdDocument` API mirroring the original TypeScript `OFDDocument`.
 
 use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 use ofdrw_crypto::{detect_encryption, verify_signature_xml, EncryptionInfo, SignatureReport};
@@ -43,6 +44,7 @@ pub struct OfdDocument {
 }
 
 impl OfdDocument {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open_file(path: impl AsRef<Path>) -> Result<Self> {
         let p = path.as_ref();
         let file_name = p
@@ -59,6 +61,7 @@ impl OfdDocument {
     }
 
     /// Open an encrypted OFD file by decrypting its entries with SM3-KDF + SM4-CBC.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open_file_with_password(
         path: impl AsRef<Path>,
         password: &str,

@@ -5,6 +5,13 @@ members = [
     "crates/ofdrw-engine",
     "crates/ofdrw-cli",
     "crates/ofdrw-viewer-app",
+    "crates/ofdrw-wasm",
+]
+default-members = [
+    "crates/ofdrw-crypto",
+    "crates/ofdrw-engine",
+    "crates/ofdrw-cli",
+    "crates/ofdrw-viewer-app",
 ]
 
 [workspace.package]
