@@ -385,6 +385,8 @@ pub struct ImageBorder {
     pub color: Rgba,
     pub dash_offset: f64,
     pub dash_pattern: Vec<f64>,
+    pub horiz_corner_radius: f64,
+    pub vert_corner_radius: f64,
 }
 
 #[derive(Debug, Clone)]

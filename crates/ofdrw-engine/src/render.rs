@@ -29,10 +29,13 @@ pub struct RenderContext<'a> {
     pub signatures: &'a [SignatureReport],
     pub visibility: LayerVisibility,
     pub image_cache: HashMap<String, Arc<RgbaImage>>,
+    pub dpi: f32,
+    pub transparent_bg: bool,
 }
 
 impl<'a> RenderContext<'a> {
     pub fn render_page(&mut self, page: &Page, dpi: f32) -> Option<Pixmap> {
+        self.dpi = dpi;
         let scale = (dpi as f64 / MM_PER_INCH) as f32;
         let width_px = (page.area.w as f32 * scale).ceil().max(1.0) as u32;
         let height_px = (page.area.h as f32 * scale).ceil().max(1.0) as u32;
@@ -40,7 +43,9 @@ impl<'a> RenderContext<'a> {
         let height_px = height_px.min(12_000);
 
         let mut pixmap = Pixmap::new(width_px, height_px)?;
-        pixmap.fill(tiny_skia::Color::WHITE);
+        if !self.transparent_bg {
+            pixmap.fill(tiny_skia::Color::WHITE);
+        }
 
         let base_transform = Transform::from_scale(scale, scale)
             .pre_translate(-(page.area.x as f32), -(page.area.y as f32));
@@ -128,17 +133,35 @@ impl<'a> RenderContext<'a> {
 
     fn render_stamp_overlays(&self, pixmap: &mut Pixmap, page: &Page, base_transform: Transform) {
         for sig in self.signatures {
-            let Some((_, ref img_bytes)) = sig.seal_image else { continue; };
-            let Ok(decoded) = image::load_from_memory(img_bytes) else { continue; };
-            let rgba = decoded.to_rgba8();
+            let Some((ref ext, ref img_bytes)) = sig.seal_image else { continue; };
+
+            let (rgba, force_source_over) = if ext == "ofd" {
+                let Ok(seal_doc) = crate::document::OfdDocument::open_bytes(img_bytes.clone(), "seal.ofd") else {
+                    continue;
+                };
+                if seal_doc.page_count() == 0 {
+                    continue;
+                }
+                let Ok(rendered) = seal_doc.render_page_transparent(0, self.dpi.clamp(96.0, 300.0), LayerVisibility::default()) else {
+                    continue;
+                };
+                let Some(img) = RgbaImage::from_raw(rendered.width, rendered.height, rendered.rgba) else {
+                    continue;
+                };
+                (img, true)
+            } else {
+                let Ok(decoded) = image::load_from_memory(img_bytes) else { continue; };
+                (decoded.to_rgba8(), false)
+            };
+
             let (iw, ih) = (rgba.width(), rgba.height());
             if iw == 0 || ih == 0 {
                 continue;
             }
-            let blend_mode = if uses_multiply_blend(&rgba) {
-                tiny_skia::BlendMode::Multiply
-            } else {
+            let blend_mode = if force_source_over || !uses_multiply_blend(&rgba) {
                 tiny_skia::BlendMode::SourceOver
+            } else {
+                tiny_skia::BlendMode::Multiply
             };
             let Some(mut src_pixmap) = Pixmap::new(iw, ih) else { continue; };
             premultiply_rgba_into(&rgba, src_pixmap.data_mut());
@@ -530,6 +553,19 @@ impl<'a> RenderContext<'a> {
         }
     }
 
+    fn load_media_rgba(&mut self, resource_id: &str) -> Option<Arc<RgbaImage>> {
+        let media_def = self.resources.media.get(resource_id)?;
+        let path_key = media_def.media_file.clone();
+        if let Some(cached) = self.image_cache.get(&path_key) {
+            return Some(cached.clone());
+        }
+        let bytes = self.container.read_bytes_opt(&path_key)?;
+        let decoded = image::load_from_memory(&bytes).ok()?;
+        let arc = Arc::new(decoded.to_rgba8());
+        self.image_cache.insert(path_key, arc.clone());
+        Some(arc)
+    }
+
     fn render_image_object(
         &mut self,
         pixmap: &mut Pixmap,
@@ -537,30 +573,54 @@ impl<'a> RenderContext<'a> {
         obj_base: Transform,
         mask: Option<&Mask>,
     ) {
-        let Some(media_def) = self.resources.media.get(&img.resource_id) else {
-            return;
-        };
-        let path_key = media_def.media_file.clone();
-        let rgba_arc = if let Some(cached) = self.image_cache.get(&path_key) {
-            cached.clone()
+        // Choose substitution image at high DPI (>200) when available.
+        let use_sub = self.dpi > 200.0 && img.substitution.is_some();
+        let rgba_arc = if use_sub {
+            img.substitution
+                .as_deref()
+                .and_then(|sid| self.load_media_rgba(sid))
+                .or_else(|| self.load_media_rgba(&img.resource_id))
         } else {
-            let Some(bytes) = self.container.read_bytes_opt(&path_key) else {
-                return;
-            };
-            let Ok(decoded) = image::load_from_memory(&bytes) else {
-                return;
-            };
-            let arc = Arc::new(decoded.to_rgba8());
-            self.image_cache.insert(path_key, arc.clone());
-            arc
+            self.load_media_rgba(&img.resource_id)
         };
+        let Some(rgba_arc) = rgba_arc else { return; };
 
         let (iw, ih) = (rgba_arc.width(), rgba_arc.height());
         if iw == 0 || ih == 0 {
             return;
         }
         let Some(mut src_pixmap) = Pixmap::new(iw, ih) else { return; };
-        premultiply_rgba_into(&rgba_arc, src_pixmap.data_mut());
+
+        // Apply optional ImageMask (alpha/luminance mask scaled to image pixels)
+        if let Some(mask_id) = img.image_mask.as_deref() {
+            if let Some(mask_rgba) = self.load_media_rgba(mask_id) {
+                let (mw, mh) = (mask_rgba.width(), mask_rgba.height());
+                let dst = src_pixmap.data_mut();
+                for y in 0..ih {
+                    let my = ((y as u64 * mh as u64) / ih as u64).min(mh.saturating_sub(1) as u64) as u32;
+                    for x in 0..iw {
+                        let mx = ((x as u64 * mw as u64) / iw as u64).min(mw.saturating_sub(1) as u64) as u32;
+                        let sp = rgba_arc.get_pixel(x, y).0;
+                        let mp = mask_rgba.get_pixel(mx, my).0;
+                        let ma = if mp[3] < 255 {
+                            mp[3] as u16
+                        } else {
+                            ((mp[0] as u16 * 77 + mp[1] as u16 * 150 + mp[2] as u16 * 29) >> 8)
+                        };
+                        let a = (sp[3] as u16 * ma + 127) / 255;
+                        let idx = ((y * iw + x) * 4) as usize;
+                        dst[idx] = ((sp[0] as u16 * a + 127) / 255) as u8;
+                        dst[idx + 1] = ((sp[1] as u16 * a + 127) / 255) as u8;
+                        dst[idx + 2] = ((sp[2] as u16 * a + 127) / 255) as u8;
+                        dst[idx + 3] = a as u8;
+                    }
+                }
+            } else {
+                premultiply_rgba_into(&rgba_arc, src_pixmap.data_mut());
+            }
+        } else {
+            premultiply_rgba_into(&rgba_arc, src_pixmap.data_mut());
+        }
 
         // Unit-square image space mapped through CTM (or Boundary if CTM missing).
         let img_transform = match img.common.ctm {
@@ -580,23 +640,29 @@ impl<'a> RenderContext<'a> {
         };
         pixmap.draw_pixmap(0, 0, src_pixmap.as_ref(), &paint, img_transform, mask);
 
-        // Optional image border
+        // Optional image border (supports rounded corners & dash pattern)
         if let Some(ref border) = img.border {
             if border.line_width > 0.0 && img.common.boundary.w > 0.0 && img.common.boundary.h > 0.0 {
-                if let Some(rect) = Rect::from_xywh(
-                    0.0,
-                    0.0,
-                    img.common.boundary.w as f32,
-                    img.common.boundary.h as f32,
-                ) {
-                    let path = PathBuilder::from_rect(rect);
+                let bw = img.common.boundary.w as f32;
+                let bh = img.common.boundary.h as f32;
+                let rx = (border.horiz_corner_radius as f32).clamp(0.0, bw * 0.5);
+                let ry = (border.vert_corner_radius as f32).clamp(0.0, bh * 0.5);
+                if let Some(path) = build_rounded_rect_path(bw, bh, rx, ry) {
                     let mut sk_paint = tiny_skia::Paint {
                         anti_alias: true,
                         ..Default::default()
                     };
                     sk_paint.set_color(border.color.to_skia(img.common.alpha));
+                    let dash = if !border.dash_pattern.is_empty() {
+                        let pat: Vec<f32> = border.dash_pattern.iter().map(|&v| v.max(0.0) as f32).collect();
+                        StrokeDash::new(pat, border.dash_offset as f32)
+                    } else {
+                        None
+                    };
                     let stroke = Stroke {
                         width: border.line_width as f32,
+                        line_join: LineJoin::Round,
+                        dash,
                         ..Default::default()
                     };
                     pixmap.stroke_path(&path, &sk_paint, &stroke, obj_base, mask);
@@ -813,6 +879,30 @@ pub fn pixmap_to_straight_rgba(pixmap: &Pixmap) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Build a rectangle or rounded-rectangle path using cubic Bezier corner arcs.
+fn build_rounded_rect_path(w: f32, h: f32, rx: f32, ry: f32) -> Option<Path> {
+    if rx <= 0.01 || ry <= 0.01 {
+        let rect = Rect::from_xywh(0.0, 0.0, w, h)?;
+        return Some(PathBuilder::from_rect(rect));
+    }
+    let rx = rx.min(w * 0.5);
+    let ry = ry.min(h * 0.5);
+    let kx = rx * 0.552_284_8;
+    let ky = ry * 0.552_284_8;
+    let mut pb = PathBuilder::new();
+    pb.move_to(rx, 0.0);
+    pb.line_to(w - rx, 0.0);
+    pb.cubic_to(w - rx + kx, 0.0, w, ry - ky, w, ry);
+    pb.line_to(w, h - ry);
+    pb.cubic_to(w, h - ry + ky, w - rx + kx, h, w - rx, h);
+    pb.line_to(rx, h);
+    pb.cubic_to(rx - kx, h, 0.0, h - ry + ky, 0.0, h - ry);
+    pb.line_to(0.0, ry);
+    pb.cubic_to(0.0, ry - ky, rx - kx, 0.0, rx, 0.0);
+    pb.close();
+    pb.finish()
 }
 
 /// Determine whether an electronic seal image should use `Multiply` blending.

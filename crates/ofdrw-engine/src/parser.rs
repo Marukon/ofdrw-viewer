@@ -635,6 +635,8 @@ fn parse_image_object(node: &XmlNode) -> Option<ImageObject> {
             color,
             dash_offset: b.attr_f64("DashOffset").unwrap_or(0.0),
             dash_pattern: b.attr("DashPattern").map(parse_f64_list).unwrap_or_default(),
+            horiz_corner_radius: b.attr_f64("HorizontalCornerRadius").unwrap_or(0.0).max(0.0),
+            vert_corner_radius: b.attr_f64("VerticalCornerRadius").unwrap_or(0.0).max(0.0),
         })
     });
 

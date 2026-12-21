@@ -60,6 +60,7 @@ struct OfdViewerApp {
     // Render caches
     page_textures: HashMap<(usize, u32, u64), TextureHandle>,
     thumb_textures: HashMap<(usize, u64), TextureHandle>,
+    seal_textures: HashMap<String, TextureHandle>,
     logo_texture: Option<TextureHandle>,
 
     status_message: String,
@@ -89,6 +90,7 @@ impl Default for OfdViewerApp {
             visibility_rev: 0,
             page_textures: HashMap::new(),
             thumb_textures: HashMap::new(),
+            seal_textures: HashMap::new(),
             logo_texture: None,
             status_message: "就绪 — 点击「打开」或拖拽 .ofd 文件至此窗口".to_string(),
             error_banner: None,
@@ -120,6 +122,7 @@ impl OfdViewerApp {
                 self.rotation_quads = 0;
                 self.page_textures.clear();
                 self.thumb_textures.clear();
+                self.seal_textures.clear();
                 self.search_hits.clear();
                 self.active_hit = 0;
                 self.error_banner = None;
@@ -967,36 +970,100 @@ impl OfdViewerApp {
                         ui.weak("当前文档不含电子签章或数字签名。");
                         return;
                     }
+                    let sig_count = doc.signatures.len();
+                    let mut seal_preview_items: Vec<(String, Option<(String, Vec<u8>)>)> = Vec::with_capacity(sig_count);
+                    for sig in &doc.signatures {
+                        seal_preview_items.push((sig.id.clone(), sig.seal_image.clone()));
+                    }
+                    for (sig_id, seal_opt) in seal_preview_items {
+                        if !self.seal_textures.contains_key(&sig_id) {
+                            if let Some((ext, bytes)) = seal_opt {
+                                let img_opt = if ext == "ofd" {
+                                    OfdDocument::open_bytes(bytes, "seal.ofd")
+                                        .ok()
+                                        .and_then(|d| {
+                                            if d.page_count() > 0 {
+                                                d.render_page_transparent(0, 120.0, LayerVisibility::default()).ok()
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                        .map(|r| {
+                                            ColorImage::from_rgba_unmultiplied(
+                                                [r.width as usize, r.height as usize],
+                                                &r.rgba,
+                                            )
+                                        })
+                                } else {
+                                    image::load_from_memory(&bytes).ok().map(|im| {
+                                        let rgba = im.to_rgba8();
+                                        let (w, h) = rgba.dimensions();
+                                        ColorImage::from_rgba_unmultiplied(
+                                            [w as usize, h as usize],
+                                            rgba.as_raw(),
+                                        )
+                                    })
+                                };
+                                if let Some(ci) = img_opt {
+                                    let tex = ctx.load_texture(
+                                        format!("seal-preview-{sig_id}"),
+                                        ci,
+                                        TextureOptions::LINEAR,
+                                    );
+                                    self.seal_textures.insert(sig_id, tex);
+                                }
+                            }
+                        }
+                    }
+
+                    let Some(doc) = self.doc.as_ref() else { return; };
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         for sig in &doc.signatures {
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(RichText::new(format!("签章 #{}", sig.id)).strong());
-                                    if sig.overall_valid {
-                                        ui.label(
-                                            RichText::new("摘要校验通过")
-                                                .small()
-                                                .color(Color32::from_rgb(22, 163, 74))
-                                                .strong(),
-                                        );
-                                    } else {
-                                        ui.label(
-                                            RichText::new("校验未通过 / 不完整")
-                                                .small()
-                                                .color(Color32::from_rgb(217, 119, 6))
-                                                .strong(),
-                                        );
+                                    if let Some(tex) = self.seal_textures.get(&sig.id) {
+                                        let sz = tex.size_vec2();
+                                        let scale = (64.0 / sz.x.max(sz.y).max(1.0)).min(1.0);
+                                        let draw_sz = sz * scale;
+                                        egui::Frame::NONE
+                                            .fill(Color32::WHITE)
+                                            .corner_radius(CornerRadius::same(6))
+                                            .inner_margin(egui::Margin::same(3))
+                                            .show(ui, |ui| {
+                                                ui.image(egui::load::SizedTexture::new(tex.id(), draw_sz));
+                                            });
+                                        ui.add_space(6.0);
                                     }
+                                    ui.vertical(|ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(format!("签章 #{}", sig.id)).strong());
+                                            if sig.overall_valid {
+                                                ui.label(
+                                                    RichText::new("摘要校验通过")
+                                                        .small()
+                                                        .color(Color32::from_rgb(22, 163, 74))
+                                                        .strong(),
+                                                );
+                                            } else {
+                                                ui.label(
+                                                    RichText::new("校验未通过 / 不完整")
+                                                        .small()
+                                                        .color(Color32::from_rgb(217, 119, 6))
+                                                        .strong(),
+                                                );
+                                            }
+                                        });
+                                        if !sig.provider_name.is_empty() {
+                                            ui.label(format!("提供商: {}", sig.provider_name));
+                                        }
+                                        if !sig.sign_date.is_empty() {
+                                            ui.label(format!("签署时间: {}", sig.sign_date));
+                                        }
+                                        if !sig.sign_method.is_empty() {
+                                            ui.label(format!("签名算法: {}", sig.sign_method));
+                                        }
+                                    });
                                 });
-                                if !sig.provider_name.is_empty() {
-                                    ui.label(format!("提供商: {}", sig.provider_name));
-                                }
-                                if !sig.sign_date.is_empty() {
-                                    ui.label(format!("签署时间: {}", sig.sign_date));
-                                }
-                                if !sig.sign_method.is_empty() {
-                                    ui.label(format!("签名算法: {}", sig.sign_method));
-                                }
                                 ui.add_space(4.0);
                                 ui.label(RichText::new(format!("引用文件 ({} 项):", sig.references.len())).small().weak());
                                 for r in &sig.references {

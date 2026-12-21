@@ -175,6 +175,25 @@ impl OfdDocument {
     }
 
     pub fn render_page(&self, page_index: usize, dpi: f32, visibility: LayerVisibility) -> Result<RenderedPage> {
+        self.render_page_inner(page_index, dpi, visibility, false)
+    }
+
+    pub fn render_page_transparent(
+        &self,
+        page_index: usize,
+        dpi: f32,
+        visibility: LayerVisibility,
+    ) -> Result<RenderedPage> {
+        self.render_page_inner(page_index, dpi, visibility, true)
+    }
+
+    fn render_page_inner(
+        &self,
+        page_index: usize,
+        dpi: f32,
+        visibility: LayerVisibility,
+        transparent_bg: bool,
+    ) -> Result<RenderedPage> {
         let page = self
             .parsed
             .pages
@@ -188,6 +207,8 @@ impl OfdDocument {
             signatures: &self.signatures,
             visibility,
             image_cache: HashMap::new(),
+            dpi,
+            transparent_bg,
         };
         let pixmap = ctx
             .render_page(page, dpi)

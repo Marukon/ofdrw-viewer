@@ -162,6 +162,8 @@ fn sniff_image_format(bytes: &[u8]) -> Option<&'static str> {
         Some("webp")
     } else if bytes.starts_with(b"II*\x00") || bytes.starts_with(b"MM\x00*") {
         Some("tiff")
+    } else if bytes.len() > 22 && bytes.starts_with(b"PK\x03\x04") {
+        Some("ofd")
     } else {
         None
     }
