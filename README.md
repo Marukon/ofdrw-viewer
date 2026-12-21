@@ -107,19 +107,19 @@ cargo build --release --target x86_64-pc-windows-gnu -p ofdrw-viewer-app -p ofdr
 
 ```bash
 # 查看文档元信息、页数与页面尺寸（JSON）
-ofdrw-cli info demo/public/samples/doc1File.ofd
+ofdrw-cli info samples/doc1File.ofd
 
 # 验证电子签章引用文件摘要（SM3 / SHA-1 / SHA-256）
-ofdrw-cli verify demo/public/samples/ofd-viewer-ui-showcase.ofd
+ofdrw-cli verify samples/ofd-viewer-ui-showcase.ofd
 
 # 将指定页面渲染为 PNG
-ofdrw-cli render demo/public/samples/ofd-viewer-ui-showcase.ofd --out output_png --pages 1,2 --dpi 150
+ofdrw-cli render samples/ofd-viewer-ui-showcase.ofd --out output_png --pages 1,2 --dpi 150
 
 # 将整份 OFD 导出为多页 PDF
-ofdrw-cli pdf demo/public/samples/ofd-viewer-ui-showcase.ofd --out showcase.pdf --dpi 180
+ofdrw-cli pdf samples/ofd-viewer-ui-showcase.ofd --out showcase.pdf --dpi 180
 
 # 提取纯文本（省略 --page 提取全部）
-ofdrw-cli text demo/public/samples/doc1File.ofd --page 1
+ofdrw-cli text samples/doc1File.ofd --page 1
 ```
 
 ## 🚀 GitHub Actions 自动编译与发布

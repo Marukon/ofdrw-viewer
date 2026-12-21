@@ -1,7 +1,0 @@
-{
-  "extends": "../packages/ofdrw-viewer-ui/tsconfig.json",
-  "compilerOptions": {
-    "types": ["node", "vite/client"]
-  },
-  "include": ["**/*.ts"]
-}

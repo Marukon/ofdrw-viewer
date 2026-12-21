@@ -59,20 +59,20 @@ jobs:
         run: |
           $cli = "target\release\ofdrw-cli.exe"
           Write-Host "=== info doc1File.ofd ==="
-          & $cli info demo/public/samples/doc1File.ofd
+          & $cli info samples/doc1File.ofd
           if ($LASTEXITCODE -ne 0) { throw "ofdrw-cli info failed" }
 
           Write-Host "=== verify ofd-viewer-ui-showcase.ofd ==="
-          & $cli verify demo/public/samples/ofd-viewer-ui-showcase.ofd
+          & $cli verify samples/ofd-viewer-ui-showcase.ofd
           if ($LASTEXITCODE -ne 0) { throw "ofdrw-cli verify failed" }
 
           Write-Host "=== render page 1 ==="
-          & $cli render demo/public/samples/ofd-viewer-ui-showcase.ofd --out smoke_out --pages 1 --dpi 120
+          & $cli render samples/ofd-viewer-ui-showcase.ofd --out smoke_out --pages 1 --dpi 120
           if ($LASTEXITCODE -ne 0) { throw "ofdrw-cli render failed" }
           if (-not (Test-Path "smoke_out\page-001.png")) { throw "Rendered PNG not found" }
 
           Write-Host "=== export PDF ==="
-          & $cli pdf demo/public/samples/doc1File.ofd --out smoke_out\doc1File.pdf --dpi 120
+          & $cli pdf samples/doc1File.ofd --out smoke_out\doc1File.pdf --dpi 120
           if ($LASTEXITCODE -ne 0) { throw "ofdrw-cli pdf failed" }
           if (-not (Test-Path "smoke_out\doc1File.pdf")) { throw "Exported PDF not found" }
 
@@ -84,7 +84,6 @@ jobs:
           Copy-Item "target\release\ofdrw-viewer.exe" "$pkg\"
           Copy-Item "target\release\ofdrw-cli.exe" "$pkg\"
           Copy-Item "README.md" "$pkg\"
-          Copy-Item "WINDOWS_RUST.md" "$pkg\"
           Copy-Item "LICENSE" "$pkg\"
           $zip = "dist\ofdrw-viewer-windows-x86_64.zip"
           Compress-Archive -Path "$pkg\*" -DestinationPath $zip -Force
