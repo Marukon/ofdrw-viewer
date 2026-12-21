@@ -8,9 +8,11 @@ description = "OFD encryption detection, ASN.1 DER parsing, signature digest ver
 
 [dependencies]
 base64.workspace = true
+cbc = "0.1"
 quick-xml.workspace = true
 serde.workspace = true
 sha1.workspace = true
 sha2.workspace = true
 sm3 = "0.4"
+sm4 = "0.5"
 thiserror.workspace = true

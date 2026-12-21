@@ -116,10 +116,39 @@ pub struct RadialGradient {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GouraudPoint {
+    pub x: f64,
+    pub y: f64,
+    pub edge_flag: u8,
+    pub color: Rgba,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GouraudGradient {
+    pub points: Vec<GouraudPoint>,
+    pub back_color: Option<Rgba>,
+    pub extend: u8,
+}
+
+#[derive(Debug, Clone)]
+pub struct PatternSpec {
+    pub width: f64,
+    pub height: f64,
+    pub x_step: f64,
+    pub y_step: f64,
+    pub reflect_method: String,
+    pub relative_to: String,
+    pub ctm: Option<Matrix2D>,
+    pub cell_objects: Vec<PageObject>,
+}
+
+#[derive(Debug, Clone)]
 pub enum Paint {
     Color(Rgba),
     Axial(AxialGradient),
     Radial(RadialGradient),
+    Gouraud(GouraudGradient),
+    Pattern(PatternSpec),
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -158,7 +187,7 @@ pub struct MediaDef {
     pub media_file: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default)]
 pub struct DrawParamDef {
     pub id: String,
     pub relative: Option<String>,

@@ -1062,6 +1062,21 @@ impl OfdViewerApp {
                                         if !sig.sign_method.is_empty() {
                                             ui.label(format!("签名算法: {}", sig.sign_method));
                                         }
+                                        if let Some(ref cert) = sig.cert_summary {
+                                            if !cert.subject.is_empty() {
+                                                ui.label(RichText::new(format!("证书主题: {}", cert.subject)).small());
+                                            }
+                                            if !cert.issuer.is_empty() {
+                                                ui.label(RichText::new(format!("颁发机构: {}", cert.issuer)).small());
+                                            }
+                                            if !cert.not_before.is_empty() || !cert.not_after.is_empty() {
+                                                ui.label(
+                                                    RichText::new(format!("有效期: {} 至 {}", cert.not_before, cert.not_after))
+                                                        .small()
+                                                        .weak(),
+                                                );
+                                            }
+                                        }
                                     });
                                 });
                                 ui.add_space(4.0);

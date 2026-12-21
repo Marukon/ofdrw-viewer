@@ -8,6 +8,7 @@ use sha1::Digest as _;
 use thiserror::Error;
 
 use crate::asn1::extract_embedded_image;
+use crate::cert::{extract_cert_summary, CertSummary};
 
 #[derive(Debug, Error)]
 pub enum CryptoError {
@@ -65,6 +66,7 @@ pub struct SignatureReport {
     pub references: Vec<ReferenceCheck>,
     pub stamp_annots: Vec<StampAnnotInfo>,
     pub overall_valid: bool,
+    pub cert_summary: Option<CertSummary>,
     #[serde(skip)]
     pub seal_image: Option<(String, Vec<u8>)>,
 }
@@ -175,6 +177,7 @@ where
         references: Vec::new(),
         stamp_annots: Vec::new(),
         overall_valid: false,
+        cert_summary: signed_value_bytes.and_then(extract_cert_summary),
         seal_image: signed_value_bytes.and_then(|b| extract_embedded_image(b).map(|(ext, d)| (ext.to_string(), d))),
     };
 

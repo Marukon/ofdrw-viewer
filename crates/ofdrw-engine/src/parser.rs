@@ -736,6 +736,52 @@ fn parse_paint(node: &XmlNode) -> Option<Paint> {
             }));
         }
     }
+    if let Some(g) = node.child("GouraudShd") {
+        let extend = g.attr("Extend").and_then(|s| s.parse().ok()).unwrap_or(0);
+        let back_color = g.child("BackColor").and_then(parse_color);
+        let mut points = Vec::new();
+        for pt in g.children_named("Point") {
+            let x = pt.attr_f64("X").unwrap_or(0.0);
+            let y = pt.attr_f64("Y").unwrap_or(0.0);
+            let edge_flag = pt.attr("EdgeFlag").and_then(|s| s.parse().ok()).unwrap_or(0);
+            let color = pt.child("Color").and_then(parse_color).unwrap_or(Rgba::BLACK);
+            points.push(GouraudPoint { x, y, edge_flag, color });
+        }
+        if !points.is_empty() {
+            return Some(Paint::Gouraud(GouraudGradient {
+                points,
+                back_color,
+                extend,
+            }));
+        }
+    }
+    if let Some(pat) = node.child("Pattern") {
+        let width = pat.attr_f64("Width").unwrap_or(0.0);
+        let height = pat.attr_f64("Height").unwrap_or(0.0);
+        if width > 0.0 && height > 0.0 {
+            let x_step = pat.attr_f64("XStep").unwrap_or(width).max(width);
+            let y_step = pat.attr_f64("YStep").unwrap_or(height).max(height);
+            let reflect_method = pat.attr("ReflectMethod").unwrap_or("Normal").to_string();
+            let relative_to = pat.attr("RelativeTo").unwrap_or("Object").to_string();
+            let ctm = pat.attr("CTM").and_then(parse_matrix);
+            let cell_objects = pat
+                .child("CellContent")
+                .map(|c| parse_objects(&c.children))
+                .unwrap_or_default();
+            if !cell_objects.is_empty() {
+                return Some(Paint::Pattern(PatternSpec {
+                    width,
+                    height,
+                    x_step,
+                    y_step,
+                    reflect_method,
+                    relative_to,
+                    ctm,
+                    cell_objects,
+                }));
+            }
+        }
+    }
     parse_color(node).map(Paint::Color)
 }
 

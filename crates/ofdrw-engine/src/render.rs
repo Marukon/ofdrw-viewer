@@ -214,6 +214,48 @@ impl<'a> RenderContext<'a> {
         }
     }
 
+    fn prepare_paint_backing(
+        &mut self,
+        spec: &Paint,
+        boundary: &Box2D,
+        extra_alpha: f32,
+    ) -> Option<(Pixmap, SpreadMode, Transform)> {
+        match spec {
+            Paint::Pattern(pat) => {
+                let scale = (self.dpi as f64 / MM_PER_INCH) as f32;
+                let tile_w = ((pat.x_step as f32) * scale).ceil().clamp(1.0, 2048.0) as u32;
+                let tile_h = ((pat.y_step as f32) * scale).ceil().clamp(1.0, 2048.0) as u32;
+                let mut tile = Pixmap::new(tile_w, tile_h)?;
+                let cell_t = Transform::from_scale(scale, scale);
+                let default_style = ResolvedDrawStyle::default();
+                for obj in &pat.cell_objects {
+                    self.render_object(&mut tile, obj, cell_t, &default_style, None);
+                }
+                let spread = match pat.reflect_method.as_str() {
+                    "Row" | "Column" | "RowAndColumn" => SpreadMode::Reflect,
+                    _ => SpreadMode::Repeat,
+                };
+                let mut t = Transform::from_scale(1.0 / scale, 1.0 / scale);
+                if let Some(ctm) = pat.ctm {
+                    t = ctm.to_ts().pre_concat(t);
+                }
+                let _ = pat.relative_to;
+                Some((tile, spread, t))
+            }
+            Paint::Gouraud(g) => {
+                let w_mm = boundary.w.max(1.0);
+                let h_mm = boundary.h.max(1.0);
+                let scale = ((self.dpi as f64 / MM_PER_INCH).min(256.0 / w_mm.max(h_mm))).max(0.5) as f32;
+                let pw = ((w_mm as f32) * scale).ceil().clamp(1.0, 1024.0) as u32;
+                let ph = ((h_mm as f32) * scale).ceil().clamp(1.0, 1024.0) as u32;
+                let pixmap = rasterize_gouraud_pixmap(g, pw, ph, scale, extra_alpha)?;
+                let t = Transform::from_scale(1.0 / scale, 1.0 / scale);
+                Some((pixmap, SpreadMode::Pad, t))
+            }
+            _ => None,
+        }
+    }
+
     fn render_object(
         &mut self,
         pixmap: &mut Pixmap,
@@ -255,20 +297,42 @@ impl<'a> RenderContext<'a> {
                         } else {
                             FillRule::Winding
                         };
+                        let backing = self.prepare_paint_backing(paint_spec, &p.common.boundary, style.alpha);
                         let mut sk_paint = tiny_skia::Paint {
                             anti_alias: true,
                             ..Default::default()
                         };
-                        apply_paint(&mut sk_paint, paint_spec, style.alpha, &p.common.boundary);
+                        if let Some((ref tile, spread, pat_transform)) = backing {
+                            sk_paint.shader = Pattern::new(
+                                tile.as_ref(),
+                                spread,
+                                FilterQuality::Bilinear,
+                                1.0,
+                                pat_transform,
+                            );
+                        } else {
+                            apply_paint(&mut sk_paint, paint_spec, style.alpha, &p.common.boundary);
+                        }
                         pixmap.fill_path(&path, &sk_paint, fill_rule, obj_transform, eff_mask);
                     }
                     if p.stroke {
                         let paint_spec = p.stroke_color.as_ref().unwrap_or(&style.stroke_color);
+                        let backing = self.prepare_paint_backing(paint_spec, &p.common.boundary, style.alpha);
                         let mut sk_paint = tiny_skia::Paint {
                             anti_alias: true,
                             ..Default::default()
                         };
-                        apply_paint(&mut sk_paint, paint_spec, style.alpha, &p.common.boundary);
+                        if let Some((ref tile, spread, pat_transform)) = backing {
+                            sk_paint.shader = Pattern::new(
+                                tile.as_ref(),
+                                spread,
+                                FilterQuality::Bilinear,
+                                1.0,
+                                pat_transform,
+                            );
+                        } else {
+                            apply_paint(&mut sk_paint, paint_spec, style.alpha, &p.common.boundary);
+                        }
                         let stroke = build_stroke(&style);
                         pixmap.stroke_path(&path, &sk_paint, &stroke, obj_transform, eff_mask);
                     }
@@ -814,9 +878,104 @@ fn apply_paint(paint: &mut tiny_skia::Paint<'_>, spec: &Paint, extra_alpha: f32,
                 paint.set_color(first.color.to_skia(extra_alpha));
             }
         }
+        Paint::Gouraud(g) => {
+            if let Some(bc) = g.back_color {
+                paint.set_color(bc.to_skia(extra_alpha));
+            } else if let Some(first) = g.points.first() {
+                paint.set_color(first.color.to_skia(extra_alpha));
+            }
+        }
+        Paint::Pattern(_) => {
+            paint.set_color(tiny_skia::Color::TRANSPARENT);
+        }
     }
     let _ = Shader::SolidColor;
-    let _ = Pattern::new;
+}
+
+/// Rasterize an OFD `GouraudShd` triangle mesh using barycentric color interpolation.
+/// Supports `EdgeFlag` 0 (new triangle), 1 (reuse v1, v2), and 2 (reuse v0, v2).
+fn rasterize_gouraud_pixmap(
+    g: &GouraudGradient,
+    width: u32,
+    height: u32,
+    scale: f32,
+    extra_alpha: f32,
+) -> Option<Pixmap> {
+    let mut pixmap = Pixmap::new(width, height)?;
+    if let Some(bc) = g.back_color {
+        pixmap.fill(bc.to_skia(extra_alpha));
+    }
+    let mut triangles: Vec<[GouraudPoint; 3]> = Vec::new();
+    let mut cur: Vec<GouraudPoint> = Vec::new();
+
+    for pt in &g.points {
+        match pt.edge_flag {
+            0 => {
+                cur.push(pt.clone());
+                if cur.len() == 3 {
+                    triangles.push([cur[0].clone(), cur[1].clone(), cur[2].clone()]);
+                } else if cur.len() > 3 {
+                    cur.clear();
+                    cur.push(pt.clone());
+                }
+            }
+            1 => {
+                if let Some(last) = triangles.last() {
+                    let tri = [last[1].clone(), last[2].clone(), pt.clone()];
+                    triangles.push(tri);
+                }
+            }
+            2 => {
+                if let Some(last) = triangles.last() {
+                    let tri = [last[0].clone(), last[2].clone(), pt.clone()];
+                    triangles.push(tri);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let data = pixmap.data_mut();
+    for [v0, v1, v2] in triangles {
+        let (x0, y0) = (v0.x as f32 * scale, v0.y as f32 * scale);
+        let (x1, y1) = (v1.x as f32 * scale, v1.y as f32 * scale);
+        let (x2, y2) = (v2.x as f32 * scale, v2.y as f32 * scale);
+
+        let denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+        if denom.abs() < 1e-6 {
+            continue;
+        }
+        let inv_denom = 1.0 / denom;
+
+        let min_x = x0.min(x1).min(x2).floor().max(0.0) as u32;
+        let max_x = x0.max(x1).max(x2).ceil().min(width as f32 - 1.0).max(0.0) as u32;
+        let min_y = y0.min(y1).min(y2).floor().max(0.0) as u32;
+        let max_y = y0.max(y1).max(y2).ceil().min(height as f32 - 1.0).max(0.0) as u32;
+
+        for py in min_y..=max_y {
+            let fy = py as f32 + 0.5;
+            for px in min_x..=max_x {
+                let fx = px as f32 + 0.5;
+                let w0 = ((y1 - y2) * (fx - x2) + (x2 - x1) * (fy - y2)) * inv_denom;
+                let w1 = ((y2 - y0) * (fx - x2) + (x0 - x2) * (fy - y2)) * inv_denom;
+                let w2 = 1.0 - w0 - w1;
+                if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                    let r = (w0 * v0.color.r as f32 + w1 * v1.color.r as f32 + w2 * v2.color.r as f32).clamp(0.0, 255.0);
+                    let gr = (w0 * v0.color.g as f32 + w1 * v1.color.g as f32 + w2 * v2.color.g as f32).clamp(0.0, 255.0);
+                    let b = (w0 * v0.color.b as f32 + w1 * v1.color.b as f32 + w2 * v2.color.b as f32).clamp(0.0, 255.0);
+                    let a = ((w0 * v0.color.a as f32 + w1 * v1.color.a as f32 + w2 * v2.color.a as f32) * extra_alpha).clamp(0.0, 255.0);
+                    let af = a / 255.0;
+                    let idx = ((py * width + px) * 4) as usize;
+                    data[idx] = (r * af).round() as u8;
+                    data[idx + 1] = (gr * af).round() as u8;
+                    data[idx + 2] = (b * af).round() as u8;
+                    data[idx + 3] = a.round() as u8;
+                }
+            }
+        }
+    }
+
+    Some(pixmap)
 }
 
 fn build_stroke(style: &ResolvedDrawStyle) -> Stroke {
