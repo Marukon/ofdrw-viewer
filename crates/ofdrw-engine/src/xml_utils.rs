@@ -44,8 +44,9 @@ impl XmlNode {
                 }
                 Ok(Event::Text(e)) => {
                     if let Some(top) = stack.last_mut() {
-                        if let Ok(t) = e.unescape() {
-                            top.text.push_str(&t);
+                        match e.unescape() {
+                            Ok(t) => top.text.push_str(&t),
+                            Err(_) => top.text.push_str(&String::from_utf8_lossy(e.as_ref())),
                         }
                     }
                 }

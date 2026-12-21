@@ -205,6 +205,18 @@ function renderOnePage(pageIdx, dpi) {
     el.style.height = `${Math.max(12, hit.bounds.h * scale)}px`;
     wrap.appendChild(el);
   });
+  // Report missing glyphs (e.g. rare CJK ExtA/ExtB chars outside subset fonts)
+  if (typeof state.doc.missingGlyphsJson === 'function') {
+    try {
+      const missing = JSON.parse(state.doc.missingGlyphsJson(pageIdx));
+      if (missing.length > 0) {
+        const list = missing.map((m) => `${m.char}(${m.codePoint})`).join(', ');
+        console.warn(`[OFDRW] 第 ${pageIdx + 1} 页存在缺少字形的字符: ${list}`);
+      }
+    } catch {
+      // ignore diagnostic errors
+    }
+  }
   return wrap;
 }
 

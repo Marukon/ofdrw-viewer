@@ -267,4 +267,20 @@ impl WasmOfdDocument {
     pub fn warnings_json(&self) -> String {
         serde_json::to_string(self.inner.warnings()).unwrap_or_else(|_| "[]".to_string())
     }
+
+    #[wasm_bindgen(js_name = missingGlyphsJson)]
+    pub fn missing_glyphs_json(&self, page_index: usize) -> String {
+        let items: Vec<serde_json::Value> = self
+            .inner
+            .missing_glyphs_on_page(page_index)
+            .into_iter()
+            .map(|ch| {
+                serde_json::json!({
+                    "char": ch.to_string(),
+                    "codePoint": format!("U+{:04X}", ch as u32),
+                })
+            })
+            .collect();
+        serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
+    }
 }

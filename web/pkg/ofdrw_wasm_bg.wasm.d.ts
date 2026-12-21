@@ -9,6 +9,7 @@ export const wasmofddocument_docInfoJson: (a: number, b: number) => void;
 export const wasmofddocument_encryptionJson: (a: number, b: number) => void;
 export const wasmofddocument_exportPdf: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
 export const wasmofddocument_fileName: (a: number, b: number) => void;
+export const wasmofddocument_missingGlyphsJson: (a: number, b: number, c: number) => void;
 export const wasmofddocument_open: (a: number, b: number, c: number, d: number, e: number) => void;
 export const wasmofddocument_openWithPassword: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
 export const wasmofddocument_outlinesJson: (a: number, b: number) => void;

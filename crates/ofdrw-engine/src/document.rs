@@ -325,6 +325,80 @@ impl OfdDocument {
         }
         hits
     }
+
+    /// Return deduplicated non-whitespace characters on a page that cannot be resolved
+    /// to a glyph outline in embedded or fallback fonts (e.g. rare CJK ExtA/ExtB characters
+    /// excluded from web subset fonts).
+    pub fn missing_glyphs_on_page(&self, page_index: usize) -> Vec<char> {
+        let Some(page) = self.parsed.pages.get(page_index) else {
+            return Vec::new();
+        };
+        let mut missing = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for tref in &page.templates {
+            if let Some(tp) = self.parsed.templates.get(&tref.template_id) {
+                for layer in &tp.layers {
+                    collect_missing_glyphs(&layer.objects, &self.fonts, &mut seen, &mut missing);
+                }
+            }
+        }
+        for layer in &page.layers {
+            collect_missing_glyphs(&layer.objects, &self.fonts, &mut seen, &mut missing);
+        }
+        missing
+    }
+}
+
+fn collect_missing_glyphs(
+    objects: &[PageObject],
+    fonts: &FontManager,
+    seen: &mut std::collections::HashSet<char>,
+    out: &mut Vec<char>,
+) {
+    for obj in objects {
+        match obj {
+            PageObject::Text(t) => {
+                if !t.common.visible {
+                    continue;
+                }
+                let mut global_cp = 0usize;
+                for tc in &t.text_codes {
+                    let chars: Vec<char> = tc.text.chars().collect();
+                    for (local_i, &ch) in chars.iter().enumerate() {
+                        if ch.is_whitespace() || ch.is_control() {
+                            continue;
+                        }
+                        let cp_pos = global_cp + local_i;
+                        let covered_by_cg = t.cg_transforms.iter().any(|cg| {
+                            let count = cg.code_count.max(1);
+                            cp_pos >= cg.code_position
+                                && cp_pos < cg.code_position + count
+                                && cg.glyphs.len() == count
+                                && fonts
+                                    .resolve_explicit_gid(&t.font_id, cg.glyphs[cp_pos - cg.code_position])
+                                    .and_then(|(fd, gid)| fd.glyph_outline(gid))
+                                    .is_some()
+                        });
+                        if covered_by_cg {
+                            continue;
+                        }
+                        let has_unicode = fonts
+                            .resolve_char(&t.font_id, ch)
+                            .and_then(|(fd, gid)| fd.glyph_outline(gid))
+                            .is_some();
+                        if !has_unicode && seen.insert(ch) {
+                            out.push(ch);
+                        }
+                    }
+                    global_cp += chars.len();
+                }
+            }
+            PageObject::PageBlock { objects: inner, .. } => {
+                collect_missing_glyphs(inner, fonts, seen, out);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn collect_text_spans(objects: &[PageObject], page_area: Box2D, out: &mut Vec<TextSpan>) {

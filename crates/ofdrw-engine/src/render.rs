@@ -463,14 +463,30 @@ impl<'a> RenderContext<'a> {
 
                 if let Some(cg) = cg_opt {
                     let code_count = cg.code_count.max(1);
+                    let end = (local_i + code_count).min(chars.len());
+                    let slice = &chars[local_i..end];
                     let mut run_x = pen_x;
                     let mut run_y = pen_y;
-                    let mut drawn_any = false;
-                    for &gid_num in &cg.glyphs {
-                        if let Some((fd, gid)) = self.fonts.resolve_explicit_gid(&t.font_id, gid_num) {
-                            let upem = fd.units_per_em();
-                            let s = font_size / upem;
-                            if let Some(outline) = fd.glyph_outline(gid) {
+
+                    if cg.glyphs.len() == slice.len() {
+                        // 1-to-1 mapping: fall back to Unicode per glyph if any explicit GID
+                        // is missing, `.notdef` (0), or lacks an outline in the embedded font.
+                        for (k, (&gid_num, &ch)) in cg.glyphs.iter().zip(slice.iter()).enumerate() {
+                            let explicit = self
+                                .fonts
+                                .resolve_explicit_gid(&t.font_id, gid_num)
+                                .and_then(|(fd, gid)| fd.glyph_outline(gid).map(|o| (fd, gid, o)));
+                            let resolved = explicit.or_else(|| {
+                                self.fonts
+                                    .resolve_char(&t.font_id, ch)
+                                    .and_then(|(fd, gid)| fd.glyph_outline(gid).map(|o| (fd, gid, o)))
+                            });
+
+                            let mut default_adv = font_size * 0.5 * h_scale;
+                            if let Some((fd, gid, outline)) = resolved {
+                                let upem = fd.units_per_em();
+                                let s = font_size / upem;
+                                default_adv = fd.glyph_advance(gid) * s * h_scale;
                                 let glyph_t = build_glyph_transform(
                                     obj_transform,
                                     run_x,
@@ -493,28 +509,37 @@ impl<'a> RenderContext<'a> {
                                     &stroke_paint,
                                     mask,
                                 );
-                                drawn_any = true;
                             }
-                            let adv = fd.glyph_advance(gid) * s * h_scale;
-                            run_x += adv * dir_x;
-                            run_y += adv * dir_y;
-                        }
-                    }
 
-                    // Fallback to Unicode chars if explicit GIDs couldn't resolve (non-embedded font)
-                    if !drawn_any {
-                        let end = (local_i + code_count).min(chars.len());
-                        let mut fx = pen_x;
-                        let mut fy = pen_y;
-                        for (k, &ch) in chars[local_i..end].iter().enumerate() {
-                            if let Some((fd, gid)) = self.fonts.resolve_char(&t.font_id, ch) {
+                            let idx = local_i + k;
+                            let has_dx = idx < tc.delta_x.len();
+                            let has_dy = idx < tc.delta_y.len();
+                            if has_dx {
+                                run_x += tc.delta_x[idx] as f32;
+                            } else {
+                                run_x += default_adv * dir_x;
+                            }
+                            if has_dy {
+                                run_y += tc.delta_y[idx] as f32;
+                            } else if !has_dx {
+                                run_y += default_adv * dir_y;
+                            }
+                        }
+                    } else {
+                        // Many-to-many / ligature mapping: draw explicit GIDs when all resolve,
+                        // otherwise fall back to rendering the Unicode codepoint slice.
+                        let mut drawn_any = false;
+                        let mut gx = pen_x;
+                        let mut gy = pen_y;
+                        for (k, &gid_num) in cg.glyphs.iter().enumerate() {
+                            if let Some((fd, gid)) = self.fonts.resolve_explicit_gid(&t.font_id, gid_num) {
                                 let upem = fd.units_per_em();
                                 let s = font_size / upem;
                                 if let Some(outline) = fd.glyph_outline(gid) {
                                     let glyph_t = build_glyph_transform(
                                         obj_transform,
-                                        fx,
-                                        fy,
+                                        gx,
+                                        gy,
                                         s * h_scale,
                                         -s,
                                         is_italic,
@@ -533,23 +558,77 @@ impl<'a> RenderContext<'a> {
                                         &stroke_paint,
                                         mask,
                                     );
+                                    drawn_any = true;
                                 }
-                                let dx = tc.delta_x.get(local_i + k).copied().unwrap_or(0.0) as f32;
-                                let dy = tc.delta_y.get(local_i + k).copied().unwrap_or(0.0) as f32;
-                                if local_i + k < tc.delta_x.len() || local_i + k < tc.delta_y.len() {
-                                    fx += dx;
-                                    fy += dy;
+                                let idx = local_i + k;
+                                let has_dx = idx < tc.delta_x.len();
+                                let has_dy = idx < tc.delta_y.len();
+                                let adv = fd.glyph_advance(gid) * s * h_scale;
+                                if has_dx {
+                                    gx += tc.delta_x[idx] as f32;
                                 } else {
-                                    let adv = fd.glyph_advance(gid) * s * h_scale;
-                                    fx += adv * dir_x;
-                                    fy += adv * dir_y;
+                                    gx += adv * dir_x;
+                                }
+                                if has_dy {
+                                    gy += tc.delta_y[idx] as f32;
+                                } else if !has_dx {
+                                    gy += adv * dir_y;
+                                }
+                            }
+                        }
+
+                        if !drawn_any {
+                            let mut fx = pen_x;
+                            let mut fy = pen_y;
+                            for (k, &ch) in slice.iter().enumerate() {
+                                let mut default_adv = font_size * 0.5 * h_scale;
+                                if let Some((fd, gid)) = self.fonts.resolve_char(&t.font_id, ch) {
+                                    let upem = fd.units_per_em();
+                                    let s = font_size / upem;
+                                    default_adv = fd.glyph_advance(gid) * s * h_scale;
+                                    if let Some(outline) = fd.glyph_outline(gid) {
+                                        let glyph_t = build_glyph_transform(
+                                            obj_transform,
+                                            fx,
+                                            fy,
+                                            s * h_scale,
+                                            -s,
+                                            is_italic,
+                                            t.char_direction,
+                                        );
+                                        draw_glyph_path(
+                                            pixmap,
+                                            &outline,
+                                            glyph_t,
+                                            t.fill,
+                                            t.stroke,
+                                            is_bold,
+                                            font_size,
+                                            style,
+                                            &fill_paint,
+                                            &stroke_paint,
+                                            mask,
+                                        );
+                                    }
+                                }
+                                let idx = local_i + k;
+                                let has_dx = idx < tc.delta_x.len();
+                                let has_dy = idx < tc.delta_y.len();
+                                if has_dx {
+                                    fx += tc.delta_x[idx] as f32;
+                                } else {
+                                    fx += default_adv * dir_x;
+                                }
+                                if has_dy {
+                                    fy += tc.delta_y[idx] as f32;
+                                } else if !has_dx {
+                                    fy += default_adv * dir_y;
                                 }
                             }
                         }
                     }
 
                     // Advance pen using deltas across the consumed character slice
-                    let end = (local_i + code_count).min(chars.len());
                     for k in local_i..end {
                         if let Some(&dx) = tc.delta_x.get(k) {
                             pen_x += dx as f32;
@@ -1150,6 +1229,76 @@ mod tests {
         img.put_pixel(0, 1, Rgba([255, 255, 255, 255]));
         img.put_pixel(1, 1, Rgba([220, 38, 38, 255]));
         assert!(!uses_multiply_blend(&img));
+    }
+
+    #[test]
+    fn test_cg_transform_per_glyph_fallback_renders_all_chars() {
+        use std::io::Write;
+        let mut buf = Vec::new();
+        {
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file("OFD.xml", opts).unwrap();
+            z.write_all(br#"<?xml version="1.0" encoding="UTF-8"?>
+<ofd:OFD xmlns:ofd="http://www.ofdspec.org/2016" Version="1.1">
+  <ofd:DocBody><ofd:DocRoot>Doc_0/Document.xml</ofd:DocRoot></ofd:DocBody>
+</ofd:OFD>"#).unwrap();
+            z.start_file("Doc_0/Document.xml", opts).unwrap();
+            z.write_all(br#"<?xml version="1.0" encoding="UTF-8"?>
+<ofd:Document xmlns:ofd="http://www.ofdspec.org/2016">
+  <ofd:CommonData>
+    <ofd:PageArea><ofd:PhysicalBox>0 0 60 20</ofd:PhysicalBox></ofd:PageArea>
+    <ofd:PublicRes>Doc_0/PublicRes.xml</ofd:PublicRes>
+  </ofd:CommonData>
+  <ofd:Pages><ofd:Page ID="1" BaseLoc="Pages/Page_0/Content.xml"/></ofd:Pages>
+</ofd:Document>"#).unwrap();
+            z.start_file("Doc_0/PublicRes.xml", opts).unwrap();
+            z.write_all(br#"<?xml version="1.0" encoding="UTF-8"?>
+<ofd:Res xmlns:ofd="http://www.ofdspec.org/2016" BaseLoc="Res">
+  <ofd:Fonts><ofd:Font ID="10" FontName="SimSun" FamilyName="SimSun"/></ofd:Fonts>
+</ofd:Res>"#).unwrap();
+            z.start_file("Doc_0/Pages/Page_0/Content.xml", opts).unwrap();
+            z.write_all(br#"<?xml version="1.0" encoding="UTF-8"?>
+<ofd:Page xmlns:ofd="http://www.ofdspec.org/2016">
+  <ofd:Content>
+    <ofd:Layer ID="1">
+      <ofd:TextObject ID="2" Boundary="5 5 50 10" Font="10" Size="6">
+        <ofd:CGTransform CodePosition="0" CodeCount="3" GlyphCount="3">
+          <ofd:Glyphs>12 34 0</ofd:Glyphs>
+        </ofd:CGTransform>
+        <ofd:TextCode X="0" Y="7" DeltaX="10 10">ABC</ofd:TextCode>
+      </ofd:TextObject>
+    </ofd:Layer>
+  </ofd:Content>
+</ofd:Page>"#).unwrap();
+            z.finish().unwrap();
+        }
+
+        let doc = crate::OfdDocument::open_bytes(buf, "cg_test.ofd").unwrap();
+        let dpi = 72.0_f32;
+        let rendered = doc.render_page(0, dpi, LayerVisibility::default()).unwrap();
+        let scale = dpi / 25.4;
+
+        // Check that each of the 3 character slots (x=5..10, x=15..20, x=25..30 mm) has dark pixels.
+        for slot in 0..3 {
+            let x0 = ((5.0 + slot as f32 * 10.0) * scale) as u32;
+            let x1 = ((10.5 + slot as f32 * 10.0) * scale) as u32;
+            let y0 = (5.0 * scale) as u32;
+            let y1 = (14.0 * scale) as u32;
+            let mut dark_count = 0usize;
+            for y in y0..y1.min(rendered.height) {
+                for x in x0..x1.min(rendered.width) {
+                    let i = ((y * rendered.width + x) * 4) as usize;
+                    if rendered.rgba[i] < 200 || rendered.rgba[i + 1] < 200 || rendered.rgba[i + 2] < 200 {
+                        dark_count += 1;
+                    }
+                }
+            }
+            assert!(
+                dark_count > 0,
+                "Expected dark glyph pixels in slot {slot} (x={x0}..{x1}, y={y0}..{y1})"
+            );
+        }
     }
 }
 

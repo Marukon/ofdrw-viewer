@@ -11,6 +11,7 @@ export class WasmOfdDocument {
     encryptionJson(): string;
     exportPdf(dpi: number, show_templates: boolean, show_background: boolean, show_body: boolean, show_foreground: boolean, show_annotations: boolean, show_stamps: boolean): Uint8Array;
     fileName(): string;
+    missingGlyphsJson(page_index: number): string;
     /**
      * Open an encrypted OFD archive using a password (and optional username).
      */
@@ -60,6 +61,7 @@ export interface InitOutput {
     readonly wasmofddocument_encryptionJson: (a: number, b: number) => void;
     readonly wasmofddocument_exportPdf: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly wasmofddocument_fileName: (a: number, b: number) => void;
+    readonly wasmofddocument_missingGlyphsJson: (a: number, b: number, c: number) => void;
     readonly wasmofddocument_open: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly wasmofddocument_openWithPassword: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly wasmofddocument_outlinesJson: (a: number, b: number) => void;

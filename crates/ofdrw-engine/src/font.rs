@@ -164,9 +164,10 @@ impl FontManager {
     }
 
     /// Resolve an explicit glyph ID from `CGTransform` if the font is embedded.
+    /// Treats GID 0 (`.notdef`) as unresolved so callers can fall back to Unicode lookup.
     pub fn resolve_explicit_gid(&self, font_id: &str, gid_num: u32) -> Option<(&FontData, GlyphId)> {
         let fd = self.embedded.get(font_id)?;
-        if gid_num > u16::MAX as u32 {
+        if gid_num == 0 || gid_num > u16::MAX as u32 {
             return None;
         }
         Some((fd, GlyphId(gid_num as u16)))

@@ -138,6 +138,26 @@ export class WasmOfdDocument {
         }
     }
     /**
+     * @param {number} page_index
+     * @returns {string}
+     */
+    missingGlyphsJson(page_index) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16) >>> 0;
+            wasm.wasmofddocument_missingGlyphsJson(retptr, this.__wbg_ptr, page_index);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export4(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * Open an encrypted OFD archive using a password (and optional username).
      * @param {Uint8Array | number[]} bytes
      * @param {string} file_name
