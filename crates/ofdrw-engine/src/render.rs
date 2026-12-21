@@ -605,7 +605,7 @@ impl<'a> RenderContext<'a> {
                         let ma = if mp[3] < 255 {
                             mp[3] as u16
                         } else {
-                            ((mp[0] as u16 * 77 + mp[1] as u16 * 150 + mp[2] as u16 * 29) >> 8)
+                            (mp[0] as u16 * 77 + mp[1] as u16 * 150 + mp[2] as u16 * 29) >> 8
                         };
                         let a = (sp[3] as u16 * ma + 127) / 255;
                         let idx = ((y * iw + x) * 4) as usize;
