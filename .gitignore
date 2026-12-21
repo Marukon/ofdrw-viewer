@@ -1,6 +1,7 @@
 # Rust build artifacts
 /target/
 /dist/
+/demo-dist/
 /smoke_out/
 /release-assets/
 

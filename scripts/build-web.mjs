@@ -6,7 +6,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const webDir = path.join(root, 'web');
 const pkgDir = path.join(webDir, 'pkg');
 const samplesDir = path.join(root, 'samples');
-const distDir = path.join(root, 'dist');
+const distDir = path.join(root, 'demo-dist');
 
 const wasmFile = path.join(pkgDir, 'ofdrw_wasm_bg.wasm');
 const jsFile = path.join(pkgDir, 'ofdrw_wasm.js');
@@ -27,4 +27,4 @@ if (fs.existsSync(samplesDir)) {
   }
 }
 
-console.log('==> Static WASM site assembled cleanly in dist/');
+console.log('==> Static WASM site assembled cleanly in demo-dist/');
