@@ -293,13 +293,19 @@ $('file-input').onchange = async (e) => {
   openBytes(new Uint8Array(await file.arrayBuffer()), file.name);
 };
 
+async function fetchSample(name) {
+  let res = await fetch(`./samples/${name}`);
+  if (!res.ok) {
+    res = await fetch(`../samples/${name}`);
+  }
+  return new Uint8Array(await res.arrayBuffer());
+}
+
 $('btn-sample-showcase').onclick = async () => {
-  const res = await fetch('../samples/ofd-viewer-ui-showcase.ofd');
-  openBytes(new Uint8Array(await res.arrayBuffer()), 'ofd-viewer-ui-showcase.ofd');
+  openBytes(await fetchSample('ofd-viewer-ui-showcase.ofd'), 'ofd-viewer-ui-showcase.ofd');
 };
 $('btn-sample-doc1').onclick = async () => {
-  const res = await fetch('../samples/doc1File.ofd');
-  openBytes(new Uint8Array(await res.arrayBuffer()), 'doc1File.ofd');
+  openBytes(await fetchSample('doc1File.ofd'), 'doc1File.ofd');
 };
 
 $('btn-sidebar').onclick = () => {

@@ -1,0 +1,9 @@
+{
+  "name": "ofdrw-viewer-wasm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "OFDRW-Viewer Rust + WebAssembly web build wrapper",
+  "scripts": {
+    "build": "bash scripts/build-web.sh"
+  }
+}
