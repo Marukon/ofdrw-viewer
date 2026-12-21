@@ -15,6 +15,7 @@ export const wasmofddocument_outlinesJson: (a: number, b: number) => void;
 export const wasmofddocument_pageCount: (a: number) => number;
 export const wasmofddocument_pageSizeMm: (a: number, b: number, c: number) => void;
 export const wasmofddocument_readAttachment: (a: number, b: number, c: number) => void;
+export const wasmofddocument_refreshFallbackFonts: (a: number) => void;
 export const wasmofddocument_renderPagePng: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
 export const wasmofddocument_renderPageRgba: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
 export const wasmofddocument_sealPreviewPng: (a: number, b: number) => any;

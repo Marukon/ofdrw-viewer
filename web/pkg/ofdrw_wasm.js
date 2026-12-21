@@ -275,6 +275,9 @@ export class WasmOfdDocument {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
     }
+    refreshFallbackFonts() {
+        wasm.wasmofddocument_refreshFallbackFonts(this.__wbg_ptr);
+    }
     /**
      * @param {number} page_index
      * @param {number} dpi

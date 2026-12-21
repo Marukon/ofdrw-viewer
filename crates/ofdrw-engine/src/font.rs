@@ -157,6 +157,12 @@ impl FontManager {
         None
     }
 
+    /// Refresh the fallback chain with any fonts registered via `register_fallback_font_bytes`
+    /// after this document was opened.
+    pub fn refresh_fallback_fonts(&mut self) {
+        self.fallback_chain = system_fallback_fonts();
+    }
+
     /// Resolve an explicit glyph ID from `CGTransform` if the font is embedded.
     pub fn resolve_explicit_gid(&self, font_id: &str, gid_num: u32) -> Option<(&FontData, GlyphId)> {
         let fd = self.embedded.get(font_id)?;
@@ -173,21 +179,35 @@ impl FontManager {
     }
 }
 
+/// Decompress WOFF1/WOFF2 font bytes into raw TTF/OTF bytes if needed.
+fn decode_font_bytes(bytes: Vec<u8>) -> Option<Vec<u8>> {
+    if bytes.starts_with(b"wOF2") {
+        wuff::decompress_woff2(&bytes).ok()
+    } else if bytes.starts_with(b"wOFF") {
+        wuff::decompress_woff1(&bytes).ok()
+    } else {
+        Some(bytes)
+    }
+}
+
 /// Global extra fallback fonts registered at runtime (e.g. fetched in WASM browsers).
 fn extra_fallback_fonts() -> &'static std::sync::RwLock<Vec<FontData>> {
     static EXTRA: OnceLock<std::sync::RwLock<Vec<FontData>>> = OnceLock::new();
     EXTRA.get_or_init(|| std::sync::RwLock::new(Vec::new()))
 }
 
-/// Register a TTF/OTF/TTC font buffer as a global fallback font (used by WASM web builds).
-/// Returns `true` if `ttf-parser` successfully validated the font data.
+/// Register a TTF/OTF/TTC/WOFF/WOFF2 font buffer as a global fallback font (used by WASM web builds).
+/// Returns `true` if the font was successfully decoded and validated by `ttf-parser`.
 pub fn register_fallback_font_bytes(bytes: Vec<u8>) -> bool {
-    if Face::parse(&bytes, 0).is_err() {
+    let Some(raw) = decode_font_bytes(bytes) else {
+        return false;
+    };
+    if Face::parse(&raw, 0).is_err() {
         return false;
     }
     if let Ok(mut guard) = extra_fallback_fonts().write() {
         guard.push(FontData {
-            bytes: Arc::new(bytes),
+            bytes: Arc::new(raw),
             face_index: 0,
             is_embedded: false,
         });

@@ -54,6 +54,40 @@ function enableDocControls(enabled) {
   }
 }
 
+async function loadFallbackFonts(mod) {
+  const fontFiles = [
+    { url: './fonts/source-han-serif-sc.6d1b245b.woff2', label: '思源宋体' },
+    { url: './fonts/source-han-sans-sc.d006e954.woff2', label: '思源黑体' },
+  ];
+  let loaded = 0;
+  for (const font of fontFiles) {
+    try {
+      const fontUrl = new URL(font.url, import.meta.url).href;
+      const resp = await fetch(fontUrl);
+      if (!resp.ok) {
+        console.warn(`Failed to fetch fallback font ${font.label}: HTTP ${resp.status}`);
+        continue;
+      }
+      const bytes = new Uint8Array(await resp.arrayBuffer());
+      if (mod.registerFallbackFont(bytes)) {
+        loaded += 1;
+        if (state.doc) {
+          state.doc.refreshFallbackFonts();
+          renderThumbnails();
+          renderViewport();
+        }
+      } else {
+        console.warn(`registerFallbackFont rejected ${font.label}`);
+      }
+    } catch (err) {
+      console.warn(`Fallback font ${font.label} load error:`, err);
+    }
+  }
+  if (!state.doc && loaded > 0) {
+    setStatus(`就绪（已加载 ${loaded} 套中文兜底字体） — 点击「打开」、选择示例或拖拽 .ofd 文件`);
+  }
+}
+
 async function initWasm() {
   try {
     const jsUrl = new URL('./pkg/ofdrw_wasm.js', import.meta.url).href;
@@ -72,7 +106,9 @@ async function initWasm() {
       await mod.default({ module_or_path: bytes });
     }
     state.wasm = mod;
-    setStatus('就绪 — 点击「打开」、选择示例或拖拽 .ofd 文件至此窗口');
+    setStatus('引擎已就绪，正在加载中文兜底字体...');
+    // Load CJK subset fallback fonts (matching main branch) asynchronously so UI stays instant.
+    loadFallbackFonts(mod);
   } catch (err) {
     console.error('WASM init failed:', err);
     const msg = err instanceof Error ? err.message : String(err);

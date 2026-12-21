@@ -79,6 +79,11 @@ impl WasmOfdDocument {
         self.inner.page_count()
     }
 
+    #[wasm_bindgen(js_name = refreshFallbackFonts)]
+    pub fn refresh_fallback_fonts(&mut self) {
+        self.inner.refresh_fallback_fonts();
+    }
+
     /// Returns `[widthMm, heightMm]` for the given 0-based page index.
     #[wasm_bindgen(js_name = pageSizeMm)]
     pub fn page_size_mm(&self, page_index: usize) -> Result<Array, JsValue> {

@@ -27,6 +27,7 @@ export class WasmOfdDocument {
      */
     pageSizeMm(page_index: number): Array<any>;
     readAttachment(index: number): Uint8Array;
+    refreshFallbackFonts(): void;
     renderPagePng(page_index: number, dpi: number, show_templates: boolean, show_background: boolean, show_body: boolean, show_foreground: boolean, show_annotations: boolean, show_stamps: boolean): Uint8Array;
     /**
      * Render a page to straight RGBA8 bytes. Returns an object `{ width, height, data }`.
@@ -65,6 +66,7 @@ export interface InitOutput {
     readonly wasmofddocument_pageCount: (a: number) => number;
     readonly wasmofddocument_pageSizeMm: (a: number, b: number, c: number) => void;
     readonly wasmofddocument_readAttachment: (a: number, b: number, c: number) => void;
+    readonly wasmofddocument_refreshFallbackFonts: (a: number) => void;
     readonly wasmofddocument_renderPagePng: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
     readonly wasmofddocument_renderPageRgba: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
     readonly wasmofddocument_sealPreviewPng: (a: number, b: number) => any;

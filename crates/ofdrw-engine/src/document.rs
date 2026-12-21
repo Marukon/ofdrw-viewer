@@ -221,6 +221,11 @@ impl OfdDocument {
         self.container.read_bytes(&item.file_loc)
     }
 
+    /// Refresh fallback fonts from the global registry (used after async font fetch in WASM).
+    pub fn refresh_fallback_fonts(&mut self) {
+        self.fonts.refresh_fallback_fonts();
+    }
+
     /// Export all pages of this document into a multi-page PDF 1.4 byte buffer.
     pub fn export_pdf(&self, dpi: f32, visibility: LayerVisibility) -> Result<Vec<u8>> {
         crate::pdf::export_document_to_pdf(self, dpi, visibility, 90)

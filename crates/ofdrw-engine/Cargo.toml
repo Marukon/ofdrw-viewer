@@ -15,4 +15,5 @@ serde.workspace = true
 thiserror.workspace = true
 tiny-skia.workspace = true
 ttf-parser.workspace = true
+wuff = "0.2"
 zip.workspace = true
