@@ -1,0 +1,32 @@
+/* tslint:disable */
+/* eslint-disable */
+export const memory: WebAssembly.Memory;
+export const __wbg_wasmofddocument_free: (a: number, b: number) => void;
+export const registerFallbackFont: (a: number, b: number) => number;
+export const wasmofddocument_attachmentsJson: (a: number, b: number) => void;
+export const wasmofddocument_bookmarksJson: (a: number, b: number) => void;
+export const wasmofddocument_docInfoJson: (a: number, b: number) => void;
+export const wasmofddocument_encryptionJson: (a: number, b: number) => void;
+export const wasmofddocument_exportPdf: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+export const wasmofddocument_fileName: (a: number, b: number) => void;
+export const wasmofddocument_open: (a: number, b: number, c: number, d: number, e: number) => void;
+export const wasmofddocument_openWithPassword: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+export const wasmofddocument_outlinesJson: (a: number, b: number) => void;
+export const wasmofddocument_pageCount: (a: number) => number;
+export const wasmofddocument_pageSizeMm: (a: number, b: number, c: number) => void;
+export const wasmofddocument_readAttachment: (a: number, b: number, c: number) => void;
+export const wasmofddocument_renderPagePng: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
+export const wasmofddocument_renderPageRgba: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
+export const wasmofddocument_sealPreviewPng: (a: number, b: number) => any;
+export const wasmofddocument_searchTextJson: (a: number, b: number, c: number, d: number) => void;
+export const wasmofddocument_signaturesJson: (a: number, b: number) => void;
+export const wasmofddocument_warningsJson: (a: number, b: number) => void;
+export const __wbindgen_export: (a: number) => void;
+export const __wbindgen_export2: () => number;
+export const __wbindgen_externrefs: WebAssembly.Table;
+export const __wbindgen_export3: (a: number, b: number) => number;
+export const __wbindgen_export4: (a: number, b: number, c: number) => void;
+export const __wbindgen_add_to_stack_pointer: (a: number) => number;
+export const __wbindgen_export5: (a: number) => void;
+export const __wbindgen_export6: (a: number, b: number, c: number, d: number) => number;
+export const __wbindgen_start: () => void;

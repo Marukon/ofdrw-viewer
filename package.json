@@ -4,6 +4,6 @@
   "private": true,
   "description": "OFDRW-Viewer Rust + WebAssembly web build wrapper",
   "scripts": {
-    "build": "bash scripts/build-web.sh"
+    "build": "node scripts/build-web.mjs"
   }
 }

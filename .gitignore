@@ -1,7 +1,6 @@
 # Rust build artifacts
 /target/
 /dist/
-/web/pkg/
 /smoke_out/
 /release-assets/
 
