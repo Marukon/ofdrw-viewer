@@ -56,8 +56,8 @@ function enableDocControls(enabled) {
 
 async function loadFallbackFonts(mod) {
   const fontFiles = [
-    { url: './fonts/source-han-serif-sc.6d1b245b.woff2', label: '思源宋体' },
-    { url: './fonts/source-han-sans-sc.d006e954.woff2', label: '思源黑体' },
+    { url: './fonts/source-han-serif-sc.9b44b950.woff2', label: '思源宋体' },
+    { url: './fonts/source-han-sans-sc.3064d00a.woff2', label: '思源黑体' },
   ];
   let loaded = 0;
   for (const font of fontFiles) {

@@ -7,24 +7,24 @@
 
 | 文件 | 字体 | 真实 family 名 | 授权 | 体积 |
 | --- | --- | --- | --- | --- |
-| `source-han-serif-sc.<hash>.woff2` | 思源宋体（Noto Serif CJK SC） | `Noto Serif CJK SC` | SIL Open Font License 1.1 | 11 098 716 B（约 10.6 MiB） |
-| `source-han-sans-sc.<hash>.woff2` | 思源黑体（Noto Sans CJK SC） | `Noto Sans CJK SC` | SIL Open Font License 1.1 | 7 817 104 B（约 7.5 MiB） |
+| `source-han-serif-sc.9b44b950.woff2` | 思源宋体（Noto Serif CJK SC） | `Noto Serif CJK SC` | SIL Open Font License 1.1 | 4 812 064 B（约 4.6 MiB） |
+| `source-han-sans-sc.3064d00a.woff2` | 思源黑体（Noto Sans CJK SC） | `Noto Sans CJK SC` | SIL Open Font License 1.1 | 3 533 648 B（约 3.4 MiB） |
 
 文件名中的 8 位十六进制是该文件 `sha256` 的前缀：内容一变文件名就变，因此可以设置
-`Cache-Control: immutable` 长期缓存（见 `demo/public/_headers`）。修改字体后需同步更新
-`demo/main.ts` 的 `LOCAL_SERIF_FILE` / `LOCAL_SANS_FILE` 常量。
+`Cache-Control: immutable` 长期缓存。修改字体后需同步更新 `web/app.js` 的 `fontFiles` 常量。
 
 ## 子集范围
 
-两个字体都由完整字体抽取单一字体面后做同规格子集，仅保留：
+两个字体都由完整字体抽取简体中文面（index 2）后使用 `--no-hinting --no-layout-closure --layout-features=`
+做同规格精简子集（避免 `GSUB/GPOS` 变体字形把总字形数顶过 32768 导致 `ttf-parser` 跳过 `gid >= 32768` 的轮廓），仅保留：
 
-- CJK 统一表意文字基本区 `U+4E00–U+9FFF`（20992 字，常用汉字全覆盖）
+- CJK 统一表意文字基本区 `U+4E00–U+9FFF`（20992 字，经 WASM 全量验证缺失 0 字）
 - CJK 标点 `U+3000–U+303F`、全角形式 `U+FF00–U+FFEF`、兼容标点 `U+FE10–FE4F`
 - 基本拉丁与扩展拉丁 `U+0020–U+024F`、常用标点 `U+2000–U+206F`
 - 带圈数字、箭头、数学符号、制表符、几何图形、杂项符号
 
 **不含** CJK 扩展区 `ExtA–ExtE`（`U+3400–U+4DBF` 及更高平面）与部首补充等
-生僻区块：这些字仍会触发 `W_GLYPH_MISSING`，属于已知边界。
+生僻区块：这些字仍会触发缺失字形告警，属于已知边界。
 
 ## 授权与来源
 
