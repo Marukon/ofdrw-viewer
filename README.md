@@ -1,132 +1,158 @@
-# OFDRW-Viewer
+<p align="center">
+  <img src="crates/ofdrw-viewer-app/assets/icon.png" width="96" height="96" alt="OFDRW-Viewer Icon" />
+</p>
 
-![Chrome >= 67](https://img.shields.io/badge/chrome-%3E%3D67-4285F4?logo=googlechrome&logoColor=white) [![build](https://img.shields.io/github/actions/workflow/status/ofdrw/ofdrw-viewer/ci.yml?branch=main&label=build)](https://github.com/ofdrw/ofdrw-viewer/actions/workflows/ci.yml) [![在线体验](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-GitHub%20Pages-2563eb)](https://ofdrw.github.io/ofdrw-viewer/) [![version](https://img.shields.io/npm/v/@ofdrw/ofdrw-viewer-engine?label=version)](https://www.npmjs.com/package/@ofdrw/ofdrw-viewer-engine) [![GB/T 33190-2016](https://img.shields.io/badge/GB%2FT%2033190--2016-%E7%AC%A6%E5%90%88-1f6feb)](https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=3AF6682D939116B6F5EED53D01A9DB5D) [![支持平台](https://img.shields.io/badge/%E6%94%AF%E6%8C%81%E5%B9%B3%E5%8F%B0-Browser%20%7C%20Node.js%20%7C%20%E5%B0%8F%E7%A8%8B%E5%BA%8F-2ea44f)](packages/ofdrw-viewer-engine/README.md) [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+<h1 align="center">OFDRW-Viewer (Rust Windows 原生版)</h1>
 
-## ✨ 功能概述
+<p align="center">
+  基于纯 Rust 实现的原生 Windows OFD 版式文档阅读器与命令行工具（遵循 GB/T 33190-2016）<br/>
+  零 Node.js · 零 WebView2 · 单二进制可执行文件 · 支持另存为 PDF · SM3 签章校验
+</p>
 
-按照 GB/T 33190-2016《电子文件存储与交换格式 版式文档》标准实现的跨平台 OFD 可视化工具链，包含跨平台 OFD页面渲染引擎、密码能力包、图片转换工具和 Web 阅读器。覆盖页面渲染、CLI工具和可视化阅读器、文档解密、文档验证，帮助开发者快速构建可视化的 OFD 应用。
+<p align="center">
+  <img src="https://img.shields.io/badge/language-Rust-orange?logo=rust&logoColor=white" alt="Rust" />
+  <img src="https://img.shields.io/badge/platform-Windows%20x86__64%20%7C%20Linux-0078D6?logo=windows&logoColor=white" alt="Platform" />
+  <img src="https://img.shields.io/badge/standard-GB%2FT%2033190--2016-1f6feb" alt="GB/T 33190-2016" />
+  <img src="https://img.shields.io/badge/license-MIT-green.svg" alt="License: MIT" />
+</p>
 
-> **🦀 Rust Windows 原生版（当前分支 `feat/rust-windows-native`）**：本分支参考原仓库 TypeScript 代码，使用纯 Rust 重写为原生 Windows 桌面阅读器（`ofdrw-viewer.exe`）与命令行工具（`ofdrw-cli.exe`），零 Node.js / WebView2 依赖。完整说明、本地构建、CLI 用法与 GitHub Actions Windows 自动编译发布见 **[WINDOWS_RUST.md](WINDOWS_RUST.md)**。
+---
 
-[![OFDRW-Viewer 系统体系架构](docs/img/system-architecture.png)](docs/img/system-architecture.svg)
+## ✨ 项目简介
 
-> OFDRW-Viewer 作为OFDRW系列项目为开发者补齐 OFD 生态链路的最后一环
+本项目是参考开源项目 **[ofdrw/ofdrw-viewer](https://github.com/ofdrw/ofdrw-viewer)**（TypeScript / HTML5 实现）使用 **Rust** 重新实现的原生 Windows 桌面应用分支（`feat/rust-windows-native`）。
 
-## 📦 安装与下载
+相比浏览器 / Electron / WebView2 方案，原生 Rust 版本启动更快、内存占用更低、无需运行环境即可分发独立 `.exe`，并内置纯 Rust OFD 渲染引擎、电子签章摘要校验与多页 PDF 导出能力。
 
-需 Node.js ≥ 22：
+## 🧩 功能特性
+
+### 桌面阅读器（`ofdrw-viewer.exe`）
+
+- **原生 Windows 体验**
+  - Release 版启用 `windows_subsystem = "windows"`，无控制台黑框
+  - 内嵌多尺寸高清应用图标（`icon.ico`：16/24/32/48/64/128/256 px）及窗口图标
+  - 默认窗口尺寸 `1020×640`（最小 `680×460`），在高分屏缩放（如 1080p @ 150%）下也不会遮挡任务栏
+  - 调用系统原生文件打开 / 保存对话框（`rfd`），支持拖拽 `.ofd` 到窗口及命令行传参直接打开
+- **自绘矢量图标与现代界面**
+  - 全套 UI 图标采用 `egui::Painter` 矢量绘制，彻底避免 Windows 字体下 Emoji 缺失显示方框
+  - **顶栏工具条**：打开、侧栏开关、页码导航、缩放（`±` / `100%` / 适应宽度）、旋转 90°、单页 / 连续滚动、查找、**导出菜单**、**签章**（带绿/橙校验状态角标）、**信息**、浅色 / 深色主题切换
+  - **单行 4 标签侧栏**：`缩略图`、`大纲`（含书签）、`图层`、`附件`（支持另存为），等宽排布不换行
+  - **独立弹窗**：`签章` 与 `信息` 从侧栏拆出至顶栏右侧，按需弹出独立详情窗口，给正文留出更大阅读空间
+- **渲染与排版**
+  - 支持 OFD `PathObject`、`TextObject`、`ImageObject`、`PageBlock`、`TemplatePage`、`Annotations`、裁剪区（`Clips`）、透明度、虚线、线性/径向渐变
+  - `AbbreviatedData` 完整路径解析（`S`/`M`、`L`、`Q`、`B`、`A` 椭圆弧转三次贝塞尔、`C`）
+  - 优先使用 OFD 内嵌字体轮廓渲染（`ttf-parser`），缺失字形自动回退系统字体（Windows 微软雅黑 / 宋体 / 黑体，Linux Noto CJK / 文泉驿）
+  - 支持图层显隐控制：模板层、背景层、正文层、前景层、注释层、电子签章层
+- **导出与转换**
+  - **另存为 PDF**（纯 Rust 多页 PDF 1.4 导出，保留精确毫米物理尺寸 `mm × 72 / 25.4`）
+  - 导出当前页 PNG / 批量导出全部页面 PNG
+- **检索与安全校验**
+  - `Ctrl+F` 跨页全文搜索与高亮框定位
+  - 加密文档检测（`Encryptions.xml`）
+  - 电子签章与数字签名解析，支持 **SM3 / SHA-1 / SHA-256** 引用文件摘要校验，自动提取并叠加 SES 印章图片
+
+## ⌨️ 快捷键
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `Ctrl+O` | 打开 `.ofd` 文件 |
+| `Ctrl+S` | 另存为 PDF |
+| `Ctrl+F` | 打开 / 关闭查找栏 |
+| `Ctrl++` / `Ctrl+=` | 放大 |
+| `Ctrl+-` | 缩小 |
+| `Ctrl+0` | 重置缩放为 100% |
+| `PageUp` / `←` | 上一页 |
+| `PageDown` / `→` | 下一页 |
+| `Home` / `End` | 跳到首页 / 末页 |
+
+## 🏗️ Workspace 结构
+
+| Crate | 说明 |
+| --- | --- |
+| `crates/ofdrw-crypto` | 加密检测（`Encryptions.xml`）、轻量 ASN.1 DER 解析、SES 电子印章图片提取、SM3 / SHA-1 / SHA-256 摘要校验 |
+| `crates/ofdrw-engine` | 安全路径与 ZIP 容器、OFD XML 解析器、`AbbreviatedData` 路径解析、字体与字形轮廓加载、`tiny-skia` 2D 渲染器、文本提取与检索、纯 Rust 多页 PDF 导出 |
+| `crates/ofdrw-cli` | 命令行工具：`info` / `render` / `text` / `verify` / `pdf` |
+| `crates/ofdrw-viewer-app` | 基于 `eframe` / `egui` 的原生 Windows 桌面阅读器（含自定义图标资源与 `build.rs`） |
+
+## 🔨 本地构建
+
+### Windows（MSVC，推荐）
+
+安装 [Rust](https://rustup.rs) 与 Visual Studio Build Tools（勾选「使用 C++ 的桌面开发」）：
+
+```powershell
+# 运行测试
+cargo test --workspace
+
+# 编译 Release 可执行文件
+cargo build --release --workspace
+```
+
+编译产物：
+- `target\release\ofdrw-viewer.exe` — 原生 Windows 桌面阅读器
+- `target\release\ofdrw-cli.exe` — 命令行工具
+
+### Linux（开发调试 / 交叉构建）
 
 ```bash
-npm install @ofdrw/ofdrw-viewer-engine       # 渲染引擎（浏览器 / Node.js / 小程序）
-npm install @ofdrw/ofdrw-viewer-crypto       # 密码工具（解密、签章与完整性验证）
-npm install @ofdrw/ofdrw-viewer-ui           # HTML5 OFD 阅读器
-npm install -g @ofdrw/ofdrw-viewer-cli       # 终端图片转换命令
-npm install -g @ofdrw/ofdrw-viewer-api-server  # OFD HTTP 解析服务
+cargo test --workspace
+cargo build --release --workspace
+
+# 交叉编译 Windows（需先安装 mingw-w64）
+rustup target add x86_64-pc-windows-gnu
+cargo build --release --target x86_64-pc-windows-gnu -p ofdrw-viewer-app -p ofdrw-cli
 ```
 
-无需 Node.js 可使用二进制：从 [GitHub Releases](https://github.com/ofdrw/ofdrw-viewer/releases/latest) 下载 CLI 或 API 服务的压缩包（Linux / macOS / Windows），解压即可运行；同页还有演示站静态包。
-
-国内访问 Gitee 镜像：<https://gitee.com/ofdrw/ofdrw-viewer>
-
-## 🧩 应用生态
-
-### 📖 HTML5 OFD阅读器
-
-[*进入了解 ofdrw-viewer-ui*🔗](packages/ofdrw-viewer-ui/README.md)
-
-功能完备的产品级别的HTML5 OFD阅读器，支持可视化浏览、书签、缩略图、逐页图层显示控制、解密、验证等阅读器功能，可以用于快速接入实现OFD在线预览；
-
-[**👉 在线体验**： *https://ofdrw.github.io/ofdrw-viewer/index.html*](https://ofdrw.github.io/ofdrw-viewer/index.html)
-
-[![ofdrw/ofdrw-viewer-ui 演示](docs/img/ofdrw-viewer-ui-showcase.gif)](packages/ofdrw-viewer-ui/README.md)
-
-
-### 🛠️ 多平台终端图片转换命令
-
-[*进入了解 ofdrw-viewer-cli*🔗](packages/ofdrw-viewer-cli/README.md)
-
-
-CLI命令把 OFD 转换为图片格式（PNG/JPEG/WebP），并支持可导出文字位置，适用于终端环境OFD图片转换、智能体协作；
-
-[![ofdrw-viewer-cli 演示](packages/ofdrw-viewer-cli/docs/img/demo.gif)](packages/ofdrw-viewer-cli/README.md)
-
-
-### 🌐 OFD HTTP 解析服务
-
-[*进入了解 ofdrw-viewer-api-server*🔗](packages/ofdrw-viewer-api-server/README.md)
-
-以 HTTP 服务对外提供 OFD 解析能力（转图片、文字空间坐标、文档信息、签名验证与作业管理），任何语言都能调用，前端与后端服务可直接接入；也可安装为自包含二进制，解压即用。
-
-启动服务
-```bash
-# 启动服务
-ofdrw-api-server --workdir /srv/ofd
-```
+## 💻 CLI 命令示例
 
 ```bash
-# 调用转换功能
-curl -s -X POST http://127.0.0.1:7860/api/convert -F file=@invoice.ofd -F pages=1 -F dpi=150 -o convert.json
+# 查看文档元信息、页数与页面尺寸（JSON）
+ofdrw-cli info demo/public/samples/doc1File.ofd
+
+# 验证电子签章引用文件摘要（SM3 / SHA-1 / SHA-256）
+ofdrw-cli verify demo/public/samples/ofd-viewer-ui-showcase.ofd
+
+# 将指定页面渲染为 PNG
+ofdrw-cli render demo/public/samples/ofd-viewer-ui-showcase.ofd --out output_png --pages 1,2 --dpi 150
+
+# 将整份 OFD 导出为多页 PDF
+ofdrw-cli pdf demo/public/samples/ofd-viewer-ui-showcase.ofd --out showcase.pdf --dpi 180
+
+# 提取纯文本（省略 --page 提取全部）
+ofdrw-cli text demo/public/samples/doc1File.ofd --page 1
 ```
 
-接口文档：[docs/API.md](packages/ofdrw-viewer-api-server/docs/API.md) · OpenAPI：[docs/openapi.json](packages/ofdrw-viewer-api-server/docs/openapi.json)
+## 🚀 GitHub Actions 自动编译与发布
 
+工作流位于 [`.github/workflows/rust-windows.yml`](.github/workflows/rust-windows.yml)，在 `windows-latest`（`x86_64-pc-windows-msvc`）上自动完成：
 
+1. 全工作区单元测试（`cargo test --workspace --locked`）
+2. Release 编译（`cargo build --release --workspace --locked`）
+3. 使用内置样例进行 CLI 冒烟测试（`info`、`verify`、`render`、`pdf`）
+4. 打包 `ofdrw-viewer-windows-x86_64.zip` 与 `.sha256` 校验文件并上传 Artifact
+5. 推送 `rust-v*` 标签（或在 Actions 页面手动勾选 `create_release` 并指定 `release_tag`）时，自动创建 / 更新 GitHub Release
 
-### 🎨 OFD渲染引擎库
+> **提示**：若仓库的 Actions 策略为 `local_only`，请在 `Settings → Actions → General → Actions permissions` 中开启 **Allow all actions and reusable workflows** 后运行工作流。
 
-[*进入了解 ofdrw-viewer-engine*🔗](packages/ofdrw-viewer-engine/README.md)
+## 🙏 致谢与参考
 
-通过 API 控制 OFD 页面绘制、文档信息获取，支持浏览器、Node.js 和小程序等多平台；
+本项目的架构设计、OFD 标准语义解析、路径与样式模型、字体回退策略以及签章校验流程深度参考并得益于以下开源项目：
 
-```ts
-import { OFDDocument } from '@ofdrw/ofdrw-viewer-engine';
-
-const doc = await OFDDocument.open({ source: { kind: 'blob', blob: file } });
-const page = await doc.getPage(0);
-const viewport = page.getViewport({ dpi: 144 });   // 默认 96 DPI
-
-canvas.width = Math.ceil(viewport.width);
-canvas.height = Math.ceil(viewport.height);
-await page.render({ canvasContext: canvas.getContext('2d')!, viewport }).promise;
-
-await doc.close();
-```
-
-
-### 🔐 OFD密码工具库
-
-[*进入了解 ofdrw-viewer-crypto*🔗](packages/ofdrw-viewer-crypto/README.md)
-
-
-检测/解密加密文档，解析电子印章与时间戳，提供 SM2/SM3/SM4 签名验证、证书链/信任根校验与防夹带完整性检查；
-
-
-## 🤖 智能体集成（SKILL）
-
-ofdrw-viewer 提供了系列智能体协作指南（SKILL），若你是智能体，请按照以下指南完成接入与调用：
-
-- 🤖 [**ofdrw-viewer-cli** · SKILL](packages/ofdrw-viewer-cli/skills/SKILL.md) — 在终端把 OFD 逐页转换为 PNG/JPEG/WebP 图片，可同时导出带坐标的文字，也能查询文档结构与加密信息、验证签名和完整性。
-- 🔐 [**ofdrw-viewer-crypto** · SKILL](packages/ofdrw-viewer-crypto/skills/SKILL.md) — 检测并解密加密 OFD，解析电子印章与时间戳，校验签名、证书链以及文档是否被夹带篡改。
-- 🎨 [**ofdrw-viewer-engine** · SKILL](packages/ofdrw-viewer-engine/skills/SKILL.md) — 将 OFD 页面渲染到 Canvas，支持缩略图、图片导出、带坐标的文字层与文档信息读取，适用于浏览器、Node.js、小程序等环境。
-- 📖 [**ofdrw-viewer-ui** · SKILL](packages/ofdrw-viewer-ui/skills/SKILL.md) — 在网页中嵌入完整的 OFD 阅读器，具备滚动缩放、缩略图与大纲、文本搜索、打印导出、加密文档打开与签章验证等能力。
-- 🌐 [**ofdrw-viewer-api-server** · SKILL](packages/ofdrw-viewer-api-server/skills/SKILL.md) — 启动 OFD HTTP 服务，提交文档完成转图、取文字坐标、查文档信息与验签，支持小批量同步调用与大批量持久化作业。
-
-## 🛠️ OFD 生成与编辑
-
-若您需要生成、编辑 OFD，请使用 [https://github.com/ofdrw/ofdrw](https://github.com/ofdrw/ofdrw)。
-
-## 🤝 参与贡献
-
-开发环境、提交前检查与必须遵守的规则见 [参与贡献指南](CONTRIBUTING.md)。本地构建、安装、测试与各模块开发环境的详细步骤见 [本地开发与构建指南](BUILD.md)。其中兼容性要求（不删除已公开的 API 与码值、过时接口用 `@deprecated` 标记并给出替代）见 [开发与兼容性规则](docs/开发与兼容性规则.md)。
-
-## ⚖️ 免责声明 / Disclaimer
-
-使用本项目前请阅读：[免责声明（中英双语）](DISCLAIMER.md)。
-
-Please read before using this project: [Disclaimer (Chinese & English)](DISCLAIMER.md).
+- **[ofdrw/ofdrw-viewer](https://github.com/ofdrw/ofdrw-viewer)**（原仓库，Copyright (c) 2026 Quan Guanyu，MIT License）— 提供了高质量的 GB/T 33190-2016 TypeScript/HTML5 OFD 渲染引擎、密码能力库、测试用例与演示样本。
+- **[ofdrw/ofdrw](https://github.com/ofdrw/ofdrw)** — OFD 文档生成、编辑与处理生态基础项目。
+- 本次 Rust 实现所依赖的优秀开源 Crate：
+  - [`eframe` / `egui`](https://github.com/emilk/egui) — 跨平台原生 GPU GUI 框架
+  - [`tiny-skia`](https://github.com/RazrFalcon/tiny-skia) — 纯 Rust 2D 矢量光栅化渲染器
+  - [`ttf-parser`](https://github.com/RazrFalcon/ttf-parser) — 高性能字体解析与轮廓提取
+  - [`quick-xml`](https://github.com/tafia/quick-xml)、[`zip`](https://github.com/zip-rs/zip-rs)、[`image`](https://github.com/image-rs/image) — XML / ZIP / 图像编解码
+  - [`sm3` / `sha1` / `sha2`](https://github.com/RustCrypto/hashes) — RustCrypto 哈希算法实现
+  - [`rfd`](https://github.com/PolyMeilex/rfd) — 原生系统文件对话框
+  - [`clap`](https://github.com/clap-rs/clap) — 命令行参数解析
+  - [`winresource`](https://github.com/mxre/winres) — Windows `.exe` 图标与版本资源嵌入
 
 ## 📄 许可证
 
-本项目全部开源开放，采用 [MIT License](LICENSE)，允许免费商用。使用时请在任何副本或作品的实质部分保留原始版权声明与许可声明；本许可仅涵盖版权授权，不包含商标、名称或背书授权；软件按“原样”提供，不附带任何明示或暗示担保。
+本项目沿用原仓库的 **[MIT License](LICENSE)** 开源许可证。
 
-Copyright (c) 2026 Quan Guanyu
+Copyright (c) 2026 Quan Guanyu（原项目 `ofdrw-viewer`）  
+Copyright (c) 2026 OFDRW-Viewer Contributors
