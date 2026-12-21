@@ -7,6 +7,7 @@ authors.workspace = true
 description = "Pure Rust OFD (GB/T 33190-2016) parser, font engine, text extractor, and 2D renderer"
 
 [dependencies]
+hayro-jbig2 = "0.5"
 image.workspace = true
 ofdrw-crypto = { path = "../ofdrw-crypto" }
 quick-xml.workspace = true

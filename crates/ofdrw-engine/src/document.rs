@@ -58,6 +58,45 @@ impl OfdDocument {
         Self::from_container(container, file_name.into())
     }
 
+    /// Open an encrypted OFD file by decrypting its entries with SM3-KDF + SM4-CBC.
+    pub fn open_file_with_password(
+        path: impl AsRef<Path>,
+        password: &str,
+        user_name: Option<&str>,
+    ) -> Result<Self> {
+        let p = path.as_ref();
+        let file_name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "document.ofd".to_string());
+        let raw_container = ZipContainer::from_file(p)?;
+        Self::open_decrypted_from(raw_container, file_name, password, user_name)
+    }
+
+    /// Open an encrypted OFD byte buffer by decrypting its entries with SM3-KDF + SM4-CBC.
+    pub fn open_bytes_with_password(
+        bytes: Vec<u8>,
+        file_name: impl Into<String>,
+        password: &str,
+        user_name: Option<&str>,
+    ) -> Result<Self> {
+        let raw_container = ZipContainer::from_bytes(bytes)?;
+        Self::open_decrypted_from(raw_container, file_name.into(), password, user_name)
+    }
+
+    fn open_decrypted_from(
+        raw_container: ZipContainer,
+        file_name: String,
+        password: &str,
+        user_name: Option<&str>,
+    ) -> Result<Self> {
+        let raw_entries = raw_container.dump_all_entries()?;
+        let dec = ofdrw_crypto::decrypt_ofd_entries(&raw_entries, password, user_name)
+            .map_err(|e| OfdError::InvalidPackage(e.to_string()))?;
+        let plain_container = ZipContainer::from_memory_map(dec.files);
+        Self::from_container(plain_container, file_name)
+    }
+
     fn from_container(container: ZipContainer, file_name: String) -> Result<Self> {
         let encryption = detect_encryption(container.entries().iter().map(|s| s.as_str()));
         if encryption.is_encrypted {

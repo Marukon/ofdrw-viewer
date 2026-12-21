@@ -63,6 +63,12 @@ struct OfdViewerApp {
     seal_textures: HashMap<String, TextureHandle>,
     logo_texture: Option<TextureHandle>,
 
+    // Password decryption dialog state
+    pending_encrypted_path: Option<PathBuf>,
+    decrypt_user_input: String,
+    decrypt_password_input: String,
+    decrypt_error: Option<String>,
+
     status_message: String,
     error_banner: Option<String>,
 }
@@ -92,6 +98,10 @@ impl Default for OfdViewerApp {
             thumb_textures: HashMap::new(),
             seal_textures: HashMap::new(),
             logo_texture: None,
+            pending_encrypted_path: None,
+            decrypt_user_input: String::new(),
+            decrypt_password_input: String::new(),
+            decrypt_error: None,
             status_message: "就绪 — 点击「打开」或拖拽 .ofd 文件至此窗口".to_string(),
             error_banner: None,
         }
@@ -109,32 +119,62 @@ impl OfdViewerApp {
         app
     }
 
+    fn apply_opened_doc(&mut self, doc: OfdDocument) {
+        let count = doc.page_count();
+        let name = doc.file_name.clone();
+        let sig_count = doc.signatures.len();
+        self.doc = Some(doc);
+        self.current_page = 0;
+        self.page_input = "1".to_string();
+        self.zoom = 1.0;
+        self.rotation_quads = 0;
+        self.page_textures.clear();
+        self.thumb_textures.clear();
+        self.seal_textures.clear();
+        self.search_hits.clear();
+        self.active_hit = 0;
+        self.error_banner = None;
+        self.pending_encrypted_path = None;
+        self.decrypt_password_input.clear();
+        self.decrypt_error = None;
+        self.status_message = if sig_count > 0 {
+            format!("已打开: {name}  |  {count} 页  |  {sig_count} 个电子签章")
+        } else {
+            format!("已打开: {name}  |  {count} 页")
+        };
+    }
+
     fn open_path(&mut self, path: &Path) {
         match OfdDocument::open_file(path) {
-            Ok(doc) => {
-                let count = doc.page_count();
-                let name = doc.file_name.clone();
-                let sig_count = doc.signatures.len();
-                self.doc = Some(doc);
-                self.current_page = 0;
-                self.page_input = "1".to_string();
-                self.zoom = 1.0;
-                self.rotation_quads = 0;
-                self.page_textures.clear();
-                self.thumb_textures.clear();
-                self.seal_textures.clear();
-                self.search_hits.clear();
-                self.active_hit = 0;
+            Ok(doc) => self.apply_opened_doc(doc),
+            Err(ofdrw_engine::OfdError::Encrypted) => {
+                self.pending_encrypted_path = Some(path.to_path_buf());
+                self.decrypt_password_input.clear();
+                self.decrypt_error = None;
                 self.error_banner = None;
-                self.status_message = if sig_count > 0 {
-                    format!("已打开: {name}  |  {count} 页  |  {sig_count} 个电子签章")
-                } else {
-                    format!("已打开: {name}  |  {count} 页")
-                };
+                self.status_message = "文档已加密，请输入打开口令".to_string();
             }
             Err(err) => {
                 self.error_banner = Some(format!("打开失败: {err}"));
                 self.status_message = "文档打开失败".to_string();
+            }
+        }
+    }
+
+    fn try_decrypt_pending(&mut self) {
+        let Some(path) = self.pending_encrypted_path.clone() else { return; };
+        let user_opt = {
+            let trimmed = self.decrypt_user_input.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            }
+        };
+        match OfdDocument::open_file_with_password(&path, &self.decrypt_password_input, user_opt) {
+            Ok(doc) => self.apply_opened_doc(doc),
+            Err(err) => {
+                self.decrypt_error = Some(format!("解密失败: {err}"));
             }
         }
     }
@@ -1176,6 +1216,79 @@ impl OfdViewerApp {
                     }
                 });
             self.show_info_dialog = open;
+        }
+
+        // Password decryption modal window for encrypted OFD documents
+        if let Some(enc_path) = self.pending_encrypted_path.clone() {
+            let mut keep_open = true;
+            let mut cancelled = false;
+            let mut submit = false;
+            let file_label = enc_path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "document.ofd".to_string());
+
+            egui::Window::new("输入加密文档口令")
+                .open(&mut keep_open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .default_width(360.0)
+                .show(ctx, |ui| {
+                    ui.label(RichText::new(format!("文件「{file_label}」已使用 SM4 加密，请输入口令解密：")).small());
+                    ui.add_space(8.0);
+                    egui::Grid::new("decrypt_form_grid")
+                        .num_columns(2)
+                        .spacing([10.0, 8.0])
+                        .show(ui, |ui| {
+                            ui.label("用户名 (可选)");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.decrypt_user_input)
+                                    .hint_text("留空自动匹配")
+                                    .desired_width(210.0),
+                            );
+                            ui.end_row();
+                            ui.label("打开口令");
+                            let pw = ui.add(
+                                egui::TextEdit::singleline(&mut self.decrypt_password_input)
+                                    .password(true)
+                                    .hint_text("请输入口令...")
+                                    .desired_width(210.0),
+                            );
+                            if pw.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                                submit = true;
+                            }
+                            ui.end_row();
+                        });
+
+                    if let Some(ref err) = self.decrypt_error {
+                        ui.add_space(6.0);
+                        ui.colored_label(Color32::from_rgb(220, 38, 38), err);
+                    }
+
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let ok_btn = egui::Button::new(RichText::new("解密并打开").color(Color32::WHITE))
+                                .fill(ACCENT)
+                                .corner_radius(CornerRadius::same(6));
+                            if ui.add(ok_btn).clicked() {
+                                submit = true;
+                            }
+                            if ui.button("取消").clicked() {
+                                cancelled = true;
+                            }
+                        });
+                    });
+                });
+
+            if !keep_open || cancelled {
+                self.pending_encrypted_path = None;
+                self.decrypt_password_input.clear();
+                self.decrypt_error = None;
+            } else if submit {
+                self.try_decrypt_pending();
+            }
         }
     }
 

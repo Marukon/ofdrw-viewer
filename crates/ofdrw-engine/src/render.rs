@@ -624,8 +624,8 @@ impl<'a> RenderContext<'a> {
             return Some(cached.clone());
         }
         let bytes = self.container.read_bytes_opt(&path_key)?;
-        let decoded = image::load_from_memory(&bytes).ok()?;
-        let arc = Arc::new(decoded.to_rgba8());
+        let rgba = decode_image_with_jbig2_fallback(&bytes)?;
+        let arc = Arc::new(rgba);
         self.image_cache.insert(path_key, arc.clone());
         Some(arc)
     }
@@ -1038,6 +1038,19 @@ pub fn pixmap_to_straight_rgba(pixmap: &Pixmap) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Decode standard raster images via `image`, falling back to pure-Rust `hayro-jbig2`
+/// for JBIG2 monochrome scanned document streams.
+fn decode_image_with_jbig2_fallback(bytes: &[u8]) -> Option<RgbaImage> {
+    if let Ok(decoded) = image::load_from_memory(bytes) {
+        return Some(decoded.to_rgba8());
+    }
+    let settings = hayro_jbig2::DecodeSettings::default();
+    let file = hayro_jbig2::File::new(bytes, &settings).ok()?;
+    let page = file.pages().into_iter().next()?;
+    let decoded = image::DynamicImage::from_decoder(page).ok()?;
+    Some(decoded.to_rgba8())
 }
 
 /// Build a rectangle or rounded-rectangle path using cubic Bezier corner arcs.
