@@ -21,7 +21,20 @@
       ]
     },
     {
-      "source": "/*.wasm",
+      "source": "/app.js",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/pkg/*.js",
+      "headers": [
+        { "key": "Content-Type", "value": "text/javascript; charset=utf-8" },
+        { "key": "Cache-Control", "value": "public, max-age=1209600, s-maxage=31536000" }
+      ]
+    },
+    {
+      "source": "/pkg/*.wasm",
       "headers": [
         { "key": "Content-Type", "value": "application/wasm" },
         { "key": "Cache-Control", "value": "public, max-age=1209600, s-maxage=31536000" }

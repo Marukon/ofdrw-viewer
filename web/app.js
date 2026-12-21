@@ -56,13 +56,27 @@ function enableDocControls(enabled) {
 
 async function initWasm() {
   try {
-    const mod = await import('./pkg/ofdrw_wasm.js');
-    await mod.default();
+    const jsUrl = new URL('./pkg/ofdrw_wasm.js', import.meta.url).href;
+    const wasmUrl = new URL('./pkg/ofdrw_wasm_bg.wasm', import.meta.url).href;
+    const mod = await import(jsUrl);
+    try {
+      await mod.default({ module_or_path: wasmUrl });
+    } catch (streamErr) {
+      // Fallback for hosts serving .wasm without application/wasm MIME type
+      console.warn('WASM streaming init failed, falling back to ArrayBuffer:', streamErr);
+      const resp = await fetch(wasmUrl);
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status} fetching ${wasmUrl}`);
+      }
+      const bytes = await resp.arrayBuffer();
+      await mod.default({ module_or_path: bytes });
+    }
     state.wasm = mod;
     setStatus('就绪 — 点击「打开」、选择示例或拖拽 .ofd 文件至此窗口');
   } catch (err) {
-    console.warn('WASM package not built yet:', err);
-    setStatus('请先构建 WASM 包: wasm-pack build crates/ofdrw-wasm --target web --out-dir ../../web/pkg');
+    console.error('WASM init failed:', err);
+    const msg = err instanceof Error ? err.message : String(err);
+    setStatus(`WASM 初始化失败: ${msg}`);
   }
 }
 

@@ -2,6 +2,7 @@
   "name": "ofdrw-viewer-wasm",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "description": "OFDRW-Viewer Rust + WebAssembly web build wrapper",
   "scripts": {
     "build": "node scripts/build-web.mjs"
