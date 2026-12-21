@@ -9,7 +9,7 @@ use eframe::egui::{
     self, Color32, ColorImage, CornerRadius, IconData, Key, Modifiers, Pos2, Rect, RichText, Sense,
     Stroke, TextureHandle, TextureOptions, Vec2,
 };
-use icons::{icon_button, icon_text_button, paint_icon, Icon};
+use icons::{icon_button, icon_dropdown_button, icon_text_button, paint_icon, Icon};
 use ofdrw_engine::{LayerVisibility, OfdDocument, OutlineItem, ReferenceStatus, SearchHit};
 
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
@@ -545,13 +545,12 @@ impl OfdViewerApp {
                             self.show_signatures_dialog = !self.show_signatures_dialog;
                         }
 
-                        let export_resp = icon_text_button(
+                        let export_resp = icon_dropdown_button(
                             ui,
                             Icon::Export,
-                            "导出 ▾",
+                            "导出",
                             self.show_export_menu,
                             has_doc,
-                            None,
                         )
                         .on_hover_text("另存为 PDF 或导出 PNG 图片");
                         let export_id = ui.make_persistent_id("export_popup");
@@ -1301,6 +1300,7 @@ fn main() -> eframe::Result<()> {
     }
     let options = eframe::NativeOptions {
         viewport,
+        centered: true,
         ..Default::default()
     };
     eframe::run_native(

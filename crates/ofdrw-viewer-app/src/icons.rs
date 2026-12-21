@@ -11,6 +11,7 @@ pub enum Icon {
     Sidebar,
     ChevronLeft,
     ChevronRight,
+    ChevronDown,
     Minus,
     Plus,
     FitWidth,
@@ -69,6 +70,9 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::ChevronRight => {
             painter.add(egui::Shape::line(vec![p(6.0, 3.5), p(10.5, 8.0), p(6.0, 12.5)], stroke));
+        }
+        Icon::ChevronDown => {
+            painter.add(egui::Shape::line(vec![p(4.0, 6.2), p(8.0, 10.2), p(12.0, 6.2)], stroke));
         }
         Icon::Minus => {
             painter.line_segment([p(3.5, 8.0), p(12.5, 8.0)], stroke);
@@ -294,6 +298,76 @@ pub fn icon_text_button(
         ui.painter()
             .circle_filled(Pos2::new(rect.right() - 6.0, rect.top() + 6.0), 3.3, bc);
     }
+
+    resp
+}
+
+/// Toolbar dropdown button with leading vector icon, label, and trailing vector chevron.
+pub fn icon_dropdown_button(
+    ui: &mut Ui,
+    icon: Icon,
+    label: &str,
+    active: bool,
+    enabled: bool,
+) -> Response {
+    let font_id = egui::FontId::proportional(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font_id, ui.visuals().text_color());
+    let desired = Vec2::new(26.0 + galley.size().x + 20.0, 26.0);
+    let (rect, resp) = ui.allocate_exact_size(
+        desired,
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let visuals = ui.visuals();
+    let accent = Color32::from_rgb(37, 99, 235);
+
+    if active {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(5), accent.gamma_multiply(0.16));
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(5),
+            Stroke::new(1.0_f32, accent.gamma_multiply(0.45)),
+            egui::StrokeKind::Inside,
+        );
+    } else if enabled && resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(5), visuals.widgets.hovered.bg_fill);
+    }
+
+    let color = if !enabled {
+        visuals.weak_text_color().gamma_multiply(0.55)
+    } else if active {
+        accent
+    } else {
+        visuals.text_color()
+    };
+
+    let icon_center = Pos2::new(rect.left() + 14.0, rect.center().y);
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(icon_center, Vec2::splat(14.5)),
+        icon,
+        color,
+    );
+    let text_pos = Pos2::new(rect.left() + 26.0, rect.center().y - galley.size().y * 0.5);
+    let galley_colored =
+        ui.painter()
+            .layout_no_wrap(label.to_owned(), egui::FontId::proportional(13.0), color);
+    ui.painter().galley(text_pos, galley_colored, color);
+
+    let chevron_center = Pos2::new(rect.right() - 10.0, rect.center().y);
+    paint_icon(
+        ui.painter(),
+        Rect::from_center_size(chevron_center, Vec2::splat(11.0)),
+        Icon::ChevronDown,
+        color,
+    );
 
     resp
 }
